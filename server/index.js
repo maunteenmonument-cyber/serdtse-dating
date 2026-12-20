@@ -484,6 +484,13 @@ function createApp() {
   });
 
   // ----- админка -----
+  app.get('/api/admin/users', auth, adminOnly, async (req, res) => {
+    const total = await db.one("SELECT COUNT(*)::int AS count FROM users WHERE role='user'");
+    const users = await db.all(`SELECT id, email, name, birthdate, gender, city, verified, banned, profile_setup_completed, created_at
+      FROM users WHERE role='user' ORDER BY created_at DESC LIMIT 1000`);
+    res.json({ users, total: total.count });
+  });
+
   app.get('/api/admin/locations', auth, adminOnly, async (req, res) => {
     await db.q(`UPDATE users SET location_lat=NULL, location_lon=NULL, location_updated_at=NULL
       WHERE location_updated_at < now() - interval '2 minutes'`);
