@@ -35,8 +35,8 @@ function startLocationTracking() {
     if (!geoConsentReady) { geoPendingPosition = position; return; }
     sendGeoPosition(position);
   }, (error) => {
-    const hint = document.getElementById('geo-permission-hint');
-    if (hint) { hint.textContent = error.code === 1 ? 'Доступ не разрешён. Если передумали, измените разрешение геолокации в настройках сайта в браузере.' : 'Не удалось определить местоположение. Проверьте настройки устройства и попробуйте снова.'; hint.classList.add('error'); }
+    const hint = document.getElementById('geo-permission-hint') || document.getElementById('onboarding-geo-hint');
+    if (hint) { hint.hidden = false; hint.textContent = error.code === 1 ? 'Доступ не разрешён. Если передумали, измените разрешение геолокации в настройках сайта в браузере.' : 'Не удалось определить местоположение. Проверьте настройки устройства и попробуйте снова.'; hint.classList.add('error'); }
     if (!geoErrorShown) {
       geoErrorShown = true;
       toast(error.code === 1 ? 'Разрешите геолокацию в настройках браузера, если хотите делиться местоположением.' : 'Не удалось получить геолокацию.');
@@ -565,6 +565,11 @@ async function render() {
     if (me.role !== 'admin' && me.location_enabled) { geoConsentReady = true; startLocationTracking(); }
     else if (!me.location_enabled) stopLocationTracking();
     connectWS();
+    if (me.role !== 'admin' && !me.profile_setup_completed) {
+      $tabs.replaceChildren();
+      $app.replaceChildren(await onboardingScreen());
+      return;
+    }
     const tabs = me.role === 'admin' ? [['admin', '🛡', 'Модерация']] : [['feed', '♥', 'Анкеты'], ['matches', '♡', 'Симпатии'], ['verification', '✓', 'Проверка'], ['profile', '●', 'Профиль']];
     if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
     $tabs.replaceChildren(...tabs.map(([k, symbol, label]) => h('button', { class: 'nav-item' + (tab === k ? ' on' : ''), onclick: () => { tab = k; render(); }, 'aria-label': label }, h('span', { class: 'nav-icon' }, symbol), h('span', { class: 'nav-label' }, label))));
