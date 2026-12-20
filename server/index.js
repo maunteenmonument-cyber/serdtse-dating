@@ -73,7 +73,7 @@ async function publicUser(u) {
   return { id: u.id, name: u.name, age: ageOf(u.birthdate), gender: u.gender, city: u.city, bio: u.bio, verified: u.verified, photos: await photosOf(u.id) };
 }
 async function selfUser(u) {
-  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, verification_skipped: !!u.verification_skipped, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en', location_enabled: !!u.location_enabled };
+  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, verification_skipped: !!u.verification_skipped, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en', location_enabled: !!u.location_enabled, profile_setup_completed: !!u.profile_setup_completed };
 }
 async function isBlocked(a, b) {
   return !!(await db.one('SELECT 1 FROM blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [a, b]));
@@ -257,7 +257,7 @@ function createApp() {
     const bio = clean(b.bio ?? req.user.bio, 1000);
     const looking = LOOKING.includes(b.looking_for) ? b.looking_for : req.user.looking_for;
     const locale = ['en','ru','uk','de','es','fr'].includes(b.locale) ? b.locale : (req.user.locale || 'en');
-    const u = await db.one('UPDATE users SET name=$1, city=$2, bio=$3, looking_for=$4, locale=$5 WHERE id=$6 RETURNING *', [name, city, bio, looking, locale, req.user.id]);
+    const u = await db.one('UPDATE users SET name=$1, city=$2, bio=$3, looking_for=$4, locale=$5, profile_setup_completed=TRUE WHERE id=$6 RETURNING *', [name, city, bio, looking, locale, req.user.id]);
     res.json(await selfUser(u));
   });
 
