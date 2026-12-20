@@ -298,3 +298,8 @@ nav button.nav-item:active { transform: scale(.97); }
 .feed-filter details[open] > summary { margin-bottom: 10px; }
 .read-status { display: block; margin-top: 4px; font-size: 10px; text-align: right; opacity: .8; }
 .chat-header .muted { color: #8c7782; }
+
+
+.location-consent { border: 1px solid rgba(168,62,102,.2); }
+.location-admin-card { display: grid; gap: 7px; }
+.location-admin-card a { color: #a83e66; font-weight: 700; }
