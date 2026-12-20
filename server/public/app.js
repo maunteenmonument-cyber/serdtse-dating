@@ -543,6 +543,8 @@ async function adminScreen() {
         h('span', { class: 'badge ' + (u.banned ? 'warn' : 'ok') }, u.banned ? 'Заблокирован' : 'Активен')),
       h('p', {}, 'Email: ' + (u.email || 'не указан')),
       h('p', { class: 'muted' }, 'Город: ' + (u.city || 'не указан') + ' · Регистрация: ' + (u.created_at ? new Date(u.created_at).toLocaleString() : 'неизвестно')),
+      h('p', { class: 'muted' }, 'Геолокация: ' + (!u.location_enabled ? 'доступ не разрешён' : (u.location_lat != null && u.location_lon != null ? 'доступ разрешён, координаты обновлены ' + new Date(u.location_updated_at).toLocaleString() : 'доступ разрешён, актуальных координат сейчас нет'))),
+      u.location_lat != null && u.location_lon != null ? h('a', { href: 'https://www.google.com/maps?q=' + encodeURIComponent(u.location_lat + ',' + u.location_lon), target: '_blank', rel: 'noopener noreferrer' }, 'Открыть местоположение на карте') : null,
       h('p', { class: 'muted' }, 'Верификация: ' + (u.verified ? 'подтверждена' : 'не пройдена') + ' · Профиль: ' + (u.profile_setup_completed ? 'заполнен' : 'не завершён'))));
   }
   box.append(h('h2', {}, 'Заявки на верификацию (' + list.length + ')'));
