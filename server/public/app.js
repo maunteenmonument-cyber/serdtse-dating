@@ -47,6 +47,7 @@ function connectWS() {
     if (ev.type === 'match') toast('Взаимная симпатия с ' + ev.user.name + '! 💕');
     if (ev.type === 'verification') toast(ev.status === 'approved' ? 'Верификация одобрена! ✓' : 'Верификация отклонена. Откройте вкладку «Проверка» для подробностей.');
     if (ev.type === 'message') { if (!(onChatEvent && onChatEvent(ev)) && !ev.message.mine) toast('Новое сообщение 💬'); }
+    if (ev.type === 'read' && onChatEvent) onChatEvent(ev);
   };
   sock.onclose = () => { ws = null; if (token) setTimeout(connectWS, Math.min(30000, 1000 * 2 ** wsRetry++)); };
 }
@@ -237,13 +238,37 @@ function verificationCard(ver) {
 
 // ---------- лента ----------
 let queue = [];
+let feedFilters = { minAge: '', maxAge: '', city: '' };
 async function feedScreen() {
-
-  if (!queue.length) queue = await api('GET', '/feed');
   const box = h('div');
+  const ageOptions = (emptyLabel) => [['', emptyLabel], ...Array.from({ length: 82 }, (_, i) => [String(i + 18), String(i + 18) + ' лет'])];
+  const minAge = h('select', {}, ageOptions('Любой возраст').map(([v, label]) => h('option', { value: v, selected: v === feedFilters.minAge ? 'selected' : false }, label)));
+  const maxAge = h('select', {}, ageOptions('Без ограничения').map(([v, label]) => h('option', { value: v, selected: v === feedFilters.maxAge ? 'selected' : false }, label)));
+  const city = h('input', { value: feedFilters.city, maxlength: 60, placeholder: 'Например, Берлин' });
+  const loadQueue = async () => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(feedFilters)) if (v) q.set(k, v);
+    const query = q.toString();
+    queue = await api('GET', '/feed' + (query ? '?' + query : ''));
+  };
+  const applyFilters = async () => {
+    feedFilters = { minAge: minAge.value, maxAge: maxAge.value, city: city.value.trim() };
+    queue = [];
+    await loadQueue();
+    show();
+  };
+  if (!queue.length) await loadQueue();
   const show = () => {
     const u = queue[0];
-    if (!u) return box.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Анкеты закончились'), h('p', { class: 'muted' }, 'Загляните позже.'), h('button', { class: 'btn sec', onclick: render }, 'Обновить')));
+    if (!u) return box.replaceChildren(
+      h('div', { class: 'card feed-filter' }, h('h3', {}, 'Фильтры анкет'),
+        h('label', {}, 'Возраст от'), minAge, h('label', {}, 'Возраст до'), maxAge,
+        h('label', {}, 'Город'), city,
+        h('button', { class: 'btn', onclick: () => run(applyFilters) }, 'Применить фильтры')),
+      h('div', { class: 'card empty-state' }, h('h2', {}, 'Подходящих анкет пока нет'),
+        h('p', { class: 'muted' }, 'Измените фильтры или попробуйте позже.'),
+        h('button', { class: 'btn sec', onclick: () => { feedFilters = { minAge: '', maxAge: '', city: '' }; queue = []; render(); } }, 'Сбросить фильтры'),
+        h('button', { class: 'btn sec', onclick: () => run(async () => { queue = []; await loadQueue(); show(); }) }, 'Обновить')));
     const main = h('img', { class: 'main', src: u.photos[0]?.url, alt: '' });
     const act = (like) => run(async () => {
       const r = await api('POST', '/swipe', { userId: u.id, like });
@@ -255,6 +280,10 @@ async function feedScreen() {
       show();
     });
     box.replaceChildren(
+      h('div', { class: 'card feed-filter' }, h('details', {}, h('summary', {}, 'Фильтры анкет'),
+        h('label', {}, 'Возраст от'), minAge, h('label', {}, 'Возраст до'), maxAge,
+        h('label', {}, 'Город'), city,
+        h('button', { class: 'btn', onclick: () => run(applyFilters) }, 'Применить'))),
       h('div', { class: 'profile' }, main,
         u.photos.length > 1 && h('div', { class: 'thumbs', style: 'padding-top:10px' }, u.photos.map((p) => h('img', { src: p.url, alt: '', onclick: () => { main.src = p.url; } }))),
         h('div', { class: 'info' },
@@ -291,6 +320,8 @@ function chatScreen(u) {
   stopTimer();
   let last = 0;
   let sending = false;
+  let readThrough = 0;
+  const presence = h('span', { class: 'muted' }, 'Проверяем статус…');
   const box = h('div', { class: 'chat' });
   const error = h('div', { class: 'err chat-error', role: 'status' });
   const input = h('input', { placeholder: 'Напишите сообщение…', maxlength: 2000, autocomplete: 'off' });
@@ -298,20 +329,38 @@ function chatScreen(u) {
   const add = (m) => {
     if (!m || !Number.isFinite(Number(m.id)) || Number(m.id) <= last) return;
     last = Number(m.id);
-    box.append(h('div', { class: 'msg' + (m.mine ? ' me' : '') }, m.text));
+    const bubble = h('div', { class: 'msg' + (m.mine ? ' me' : '') }, m.text);
+    bubble.dataset.messageId = String(m.id);
+    if (m.mine && Number(m.id) <= readThrough) bubble.append(h('small', { class: 'read-status' }, 'Прочитано'));
+    box.append(bubble);
     box.scrollTop = box.scrollHeight;
   };
   const poll = async () => {
     try {
-      const ms = await api('GET', `/chats/${u.id}/messages?after=${last}`);
-      ms.forEach(add);
-      if (!ms.length && !last && !box.children.length) box.replaceChildren(h('div', { class: 'chat-empty' }, 'Это начало вашей переписки. Поздоровайтесь!'));
+      const result = await api('GET', `/chats/${u.id}/messages?after=${last}`);
+      readThrough = Math.max(readThrough, Number(result.readThrough) || 0);
+      result.messages.forEach(add);
+      box.querySelectorAll('.msg.me').forEach((el) => {
+        const id = Number(el.dataset.messageId);
+        if (id && id <= readThrough && !el.querySelector('.read-status')) el.append(h('small', { class: 'read-status' }, 'Прочитано'));
+      });
+      const p = await api('GET', `/presence/${u.id}`);
+      presence.textContent = p.online ? '● В сети' : 'Не в сети';
+      if (!result.messages.length && !last && !box.children.length) box.replaceChildren(h('div', { class: 'chat-empty' }, 'Это начало вашей переписки. Поздоровайтесь!'));
     } catch (e) {
       error.textContent = e.message;
     }
   };
   onChatEvent = (ev) => {
     if (Number(ev.peer) !== Number(u.id)) return false;
+    if (ev.type === 'read') {
+      readThrough = Math.max(readThrough, Number(ev.through) || 0);
+      box.querySelectorAll('.msg.me').forEach((el) => {
+        const id = Number(el.dataset.messageId);
+        if (id && id <= readThrough && !el.querySelector('.read-status')) el.append(h('small', { class: 'read-status' }, 'Прочитано'));
+      });
+      return true;
+    }
     add(ev.message);
     return true;
   };
@@ -335,7 +384,7 @@ function chatScreen(u) {
   $app.replaceChildren(h('div', { class: 'card chat-card' },
     h('div', { class: 'chat-header' }, h('button', { class: 'chat-back', onclick: () => { stopTimer(); render(); } }, '‹'),
       h('img', { src: u.photos[0]?.url || '', alt: '', class: 'chat-avatar' }),
-      h('div', {}, h('b', {}, u.name), h('div', { class: 'muted' }, 'Взаимная симпатия'))),
+      h('div', {}, h('b', {}, u.name), presence)),
     box, error,
     h('div', { class: 'sendrow' }, input, sendButton),
     h('p', { class: 'muted chat-safety' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); reportDialog(u, () => { stopTimer(); render(); }); } }, 'Пожаловаться / заблокировать'))));
