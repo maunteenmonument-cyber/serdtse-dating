@@ -30,7 +30,7 @@ function sendGeoPosition(position) {
 function startLocationTracking() {
   if (!token || geoWatchId !== null || !navigator.geolocation) return;
   geoWatchId = navigator.geolocation.watchPosition((position) => {
-    const hint = document.getElementById('geo-permission-hint');
+    const hint = document.getElementById('geo-permission-hint') || document.getElementById('onboarding-geo-hint');
     if (hint) { hint.textContent = '✓ Доступ к геолокации разрешён. Передача местоположения включена.'; hint.classList.add('success'); }
     if (!geoConsentReady) { geoPendingPosition = position; return; }
     sendGeoPosition(position);
