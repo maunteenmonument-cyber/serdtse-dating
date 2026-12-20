@@ -239,8 +239,14 @@ function createApp() {
     if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) return res.status(400).json({ error: 'Некорректные координаты' });
     const result = await db.one(`UPDATE users SET location_lat=round($1::numeric,5)::double precision,
       location_lon=round($2::numeric,5)::double precision, location_updated_at=now()
-      WHERE id=$3 AND location_enabled=TRUE RETURNING id`, [lat, lon, req.user.id]);
-    if (!result) return res.status(403).json({ error: 'Сначала включите передачу геолокации в профиле' });
+      WHERE id=$3 AND location_enabled=TRUE
+        AND (location_updated_at IS NULL OR location_updated_at < now() - interval '15 seconds')
+      RETURNING id`, [lat, lon, req.user.id]);
+    if (!result) {
+      const current = await db.one('SELECT location_enabled FROM users WHERE id=$1', [req.user.id]);
+      if (!current?.location_enabled) return res.status(403).json({ error: 'Сначала включите передачу геолокации в профиле' });
+      return res.status(429).json({ error: 'Слишком частое обновление геолокации' });
+    }
     res.json({ ok: true });
   });
 
@@ -419,6 +425,8 @@ function createApp() {
 
   // ----- админка -----
   app.get('/api/admin/locations', auth, adminOnly, async (req, res) => {
+    await db.q(`UPDATE users SET location_lat=NULL, location_lon=NULL, location_updated_at=NULL
+      WHERE location_updated_at < now() - interval '2 minutes'`);
     const rows = await db.all(`SELECT id, name, city, location_lat, location_lon, location_updated_at
       FROM users WHERE role='user' AND location_enabled=TRUE AND location_lat IS NOT NULL
       AND location_updated_at > now() - interval '2 minutes'
@@ -484,11 +492,16 @@ async function seedAdmin() {
 async function start(port = process.env.PORT || 3000) {
   await db.init();
   await seedAdmin();
+  const locationCleanup = setInterval(() => {
+    db.q(`UPDATE users SET location_lat=NULL, location_lon=NULL, location_updated_at=NULL
+      WHERE location_updated_at < now() - interval '2 minutes'`).catch((e) => console.error('Location cleanup failed:', e.message));
+  }, 60000);
+  locationCleanup.unref();
   const app = createApp();
   const server = http.createServer(app);
   const wss = attachWebSocket(server);
   await new Promise((r) => server.listen(port, r));
-  return { server, wss, port: server.address().port, close: () => new Promise((r) => { wss.close(); server.close(r); }) };
+  return { server, wss, port: server.address().port, close: () => new Promise((r) => { clearInterval(locationCleanup); wss.close(); server.close(r); }) };
 }
 
 module.exports = { start, createApp };
