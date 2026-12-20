@@ -143,6 +143,50 @@ function authScreen() {
   return box;
 }
 
+// ---------- первое заполнение анкеты после входа ----------
+async function onboardingScreen() {
+  me = await api('GET', '/me');
+  const name = h('input', { value: me.name || '', maxlength: 40, autocomplete: 'name', placeholder: 'Как к вам обращаться?' });
+  const city = h('input', { value: me.city || '', maxlength: 60, autocomplete: 'address-level2', placeholder: 'Например, Берлин' });
+  const bio = h('textarea', { maxlength: 1000, placeholder: 'Ваши интересы, увлечения и что вы ищете…' }, me.bio || '');
+  const look = h('select', {}, [['female', 'Женщин'], ['male', 'Мужчин'], ['any', 'Всех']].map(([v,t]) => h('option', { value:v, selected:v===me.looking_for?'selected':false }, t)));
+  const locale = h('select', {}, [['ru','Русский'],['en','English'],['de','Deutsch'],['uk','Українська'],['es','Español'],['fr','Français']].map(([v,t]) => h('option', { value:v, selected:v===(me.locale||'ru')?'selected':false }, t)));
+  const error = h('div', { class:'err' });
+  const hint = h('div', { id:'onboarding-geo-hint', class:'geo-permission-hint', hidden:true }, 'Сейчас браузер спросит разрешение на геолокацию. Нажмите «Разрешить», если хотите поделиться своим текущим местоположением.');
+  const geoButton = h('button', { class:'btn sec', type:'button', onclick: () => {
+    if (!navigator.geolocation) { hint.hidden=false; hint.textContent='Этот браузер не поддерживает геолокацию. Вы можете указать город вручную.'; hint.classList.add('error'); return; }
+    hint.hidden=false; hint.classList.remove('success','error');
+    hint.textContent='Запрос браузера открыт. Нажмите «Разрешить». Геолокация необязательна; город можно указать вручную.';
+    geoErrorShown=false; geoConsentReady=false; startLocationTracking();
+    api('POST','/me/location/consent',{enabled:true}).then(async()=>{
+      geoConsentReady=true;
+      if (geoPendingPosition) { sendGeoPosition(geoPendingPosition); geoPendingPosition=null; }
+      me=await api('GET','/me');
+    }).catch((e)=>{ hint.textContent='Не удалось включить передачу геолокации: '+e.message; hint.classList.add('error'); stopLocationTracking(); });
+  } }, me.location_enabled ? 'Геолокация уже включена' : 'Определить местоположение');
+  if (me.location_enabled) { hint.hidden=false; hint.textContent='Передача геолокации уже включена. При необходимости её можно отключить в профиле.'; hint.classList.add('success'); }
+  return h('div',{class:'card onboarding-card'},
+    h('div',{class:'onboarding-mark'},'❤'),
+    h('h2',{},'Давайте заполним вашу анкету'),
+    h('p',{class:'muted'},'Укажите город и немного расскажите о себе — так людям будет проще найти вас и начать знакомство. Эти данные можно изменить позже в профиле.'),
+    h('label',{},'Ваше имя'),name,
+    h('label',{},'Город проживания'),city,
+    h('label',{},'О себе'),bio,
+    h('label',{},'Кого вы ищете'),look,
+    h('label',{},'Язык интерфейса'),locale,
+    h('section',{class:'onboarding-location'},
+      h('h3',{},'Разрешить доступ к геолокации?'),
+      h('p',{class:'muted'},'Это необязательно. Если согласитесь, сайт сможет обновлять ваше текущее местоположение, пока вы пользуетесь сайтом. Доступ к координатам есть только у администратора; история маршрутов не сохраняется. Вы можете отключить передачу в любой момент.'),
+      hint,geoButton),
+    error,
+    h('button',{class:'btn',onclick:()=>run(async()=>{
+      if(!city.value.trim()) throw new Error('Укажите город или нажмите «Позже» и заполните анкету в профиле.');
+      await api('PUT','/me',{name:name.value,city:city.value.trim(),bio:bio.value,looking_for:look.value,locale:locale.value});
+      me=await api('GET','/me'); tab='feed'; toast('Анкета сохранена. Добро пожаловать!'); await render();
+    },error)},'Сохранить анкету и продолжить'),
+    h('button',{class:'btn sec',onclick:()=>run(async()=>{ await api('PUT','/me',{name:name.value,city:city.value,bio:bio.value,looking_for:look.value,locale:locale.value}); me=await api('GET','/me'); tab='feed'; await render(); },error)},'Позже — заполнить в профиле'));
+}
+
 // ---------- профиль ----------
 async function profileScreen() {
   me = await api('GET', '/me');
