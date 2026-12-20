@@ -73,7 +73,7 @@ async function publicUser(u) {
   return { id: u.id, name: u.name, age: ageOf(u.birthdate), gender: u.gender, city: u.city, bio: u.bio, verified: u.verified, photos: await photosOf(u.id) };
 }
 async function selfUser(u) {
-  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, verification_skipped: !!u.verification_skipped, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en', location_enabled: !!u.location_enabled, profile_setup_completed: !!u.profile_setup_completed };
+  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, verification_skipped: !!u.verification_skipped, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en', location_enabled: !!u.location_enabled, nearby_visible: !!u.nearby_visible, profile_setup_completed: !!u.profile_setup_completed };
 }
 async function isBlocked(a, b) {
   return !!(await db.one('SELECT 1 FROM blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [a, b]));
@@ -333,6 +333,45 @@ function createApp() {
   });
 
   // ----- лента, лайки -----
+  app.post('/api/me/nearby/consent', auth, async (req, res) => {
+    const enabled = req.body?.enabled === true;
+    await db.q('UPDATE users SET nearby_visible=$1 WHERE id=$2', [enabled, req.user.id]);
+    res.json({ ok: true, nearby_visible: enabled });
+  });
+
+  app.get('/api/nearby', auth, async (req, res) => {
+    const me = await db.one('SELECT id, city, gender, looking_for, location_enabled, location_lat, location_lon, location_updated_at FROM users WHERE id=$1', [req.user.id]);
+    const rows = await db.all(`
+      SELECT u.*,
+        CASE WHEN $7::boolean AND u.location_lat IS NOT NULL AND u.location_updated_at > now() - interval '2 minutes'
+          THEN 6371 * acos(LEAST(1, GREATEST(-1,
+            sin(radians($8::double precision)) * sin(radians(u.location_lat)) +
+            cos(radians($8::double precision)) * cos(radians(u.location_lat)) *
+            cos(radians(u.location_lon) - radians($9::double precision))
+          ))) ELSE NULL END AS distance_km
+      FROM users u
+      WHERE u.id <> $1 AND u.role='user' AND NOT u.banned AND u.nearby_visible=TRUE
+        AND ($2='any' OR u.gender=$2)
+        AND (u.looking_for='any' OR u.looking_for=$3)
+        AND EXISTS (SELECT 1 FROM photos p WHERE p.user_id=u.id)
+        AND (lower(trim(u.city))=lower(trim($4)) OR
+          ($7::boolean AND u.location_lat IS NOT NULL AND u.location_updated_at > now() - interval '2 minutes'
+            AND 6371 * acos(LEAST(1, GREATEST(-1,
+              sin(radians($8::double precision)) * sin(radians(u.location_lat)) +
+              cos(radians($8::double precision)) * cos(radians(u.location_lat)) *
+              cos(radians(u.location_lon) - radians($9::double precision))
+            ))) <= 50))
+        AND NOT EXISTS (SELECT 1 FROM swipes s WHERE s.from_id=$1 AND s.to_id=u.id)
+        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1))
+      ORDER BY CASE WHEN lower(trim(u.city))=lower(trim($4)) THEN 0 ELSE 1 END, distance_km NULLS LAST
+      LIMIT 50`, [me.id, me.looking_for, me.gender, me.city || '', !!(me.location_enabled && me.location_lat != null && me.location_lon != null && me.location_updated_at && new Date(me.location_updated_at).getTime() > Date.now()-120000), me.location_lat, me.location_lon, !!(me.location_enabled && me.location_lat != null && me.location_lon != null && me.location_updated_at && new Date(me.location_updated_at).getTime() > Date.now()-120000), me.location_lat, me.location_lon]);
+    res.json(await Promise.all(rows.map(async (u) => {
+      const pub = await publicUser(u);
+      const km = Number(u.distance_km);
+      return { ...pub, distance_label: Number.isFinite(km) ? (km < 5 ? 'Рядом' : 'до ' + (Math.ceil(km / 5) * 5) + ' км') : 'Ваш город' };
+    })));
+  });
+
   app.get('/api/feed', auth, async (req, res) => {
     const me = req.user;
     const minRaw = Number(req.query.minAge), maxRaw = Number(req.query.maxAge);
@@ -376,6 +415,27 @@ function createApp() {
         AND NOT EXISTS (SELECT 1 FROM blocks k WHERE (k.blocker_id=$1 AND k.blocked_id=u.id) OR (k.blocker_id=u.id AND k.blocked_id=$1))
       ORDER BY GREATEST(a.created_at, b.created_at) DESC`, [req.user.id]);
     res.json(await Promise.all(rows.map(publicUser)));
+  });
+
+  app.get('/api/chats', auth, async (req, res) => {
+    const rows = await db.all(`
+      SELECT u.*,
+        last_msg.text AS last_message,
+        last_msg.created_at AS last_message_at,
+        (SELECT COUNT(*)::int FROM messages unread WHERE unread.from_id=u.id AND unread.to_id=$1 AND unread.read_at IS NULL) AS unread_count
+      FROM users u
+      JOIN swipes a ON a.from_id=$1 AND a.to_id=u.id AND a.liked
+      JOIN swipes b ON b.from_id=u.id AND b.to_id=$1 AND b.liked
+      LEFT JOIN LATERAL (
+        SELECT text, created_at FROM messages
+        WHERE (from_id=$1 AND to_id=u.id) OR (from_id=u.id AND to_id=$1)
+        ORDER BY id DESC LIMIT 1
+      ) last_msg ON TRUE
+      WHERE NOT u.banned
+        AND NOT EXISTS (SELECT 1 FROM blocks k WHERE (k.blocker_id=$1 AND k.blocked_id=u.id) OR (k.blocker_id=u.id AND k.blocked_id=$1))
+      ORDER BY last_msg.created_at DESC NULLS LAST, u.name
+    `, [req.user.id]);
+    res.json(await Promise.all(rows.map(async (u) => ({ ...(await publicUser(u)), last_message: u.last_message || '', last_message_at: u.last_message_at, unread_count: Number(u.unread_count) || 0 }))));
   });
 
   // ----- чат (только между взаимными симпатиями) -----
