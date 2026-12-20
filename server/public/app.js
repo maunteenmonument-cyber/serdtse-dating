@@ -532,9 +532,20 @@ function chatScreen(u) {
 }
 // ---------- админка ----------
 async function adminScreen() {
-  const [list, reports, locations] = await Promise.all([api('GET', '/admin/verifications'), api('GET', '/admin/reports'), api('GET', '/admin/locations')]);
-  const box = h('div', {}, h('div', { class: 'section-heading' }, h('h2', {}, 'Панель модератора'), h('p', { class: 'muted' }, 'Заявки доступны только аккаунту администратора. После решения селфи удаляется.')),
-    h('h2', {}, 'Заявки на верификацию (' + list.length + ')'));
+  const [list, reports, locations, accountData] = await Promise.all([api('GET', '/admin/verifications'), api('GET', '/admin/reports'), api('GET', '/admin/locations'), api('GET', '/admin/users')]);
+  const accounts = accountData.users || [];
+  const box = h('div', {}, h('div', { class: 'section-heading' }, h('h2', {}, 'Панель модератора'), h('p', { class: 'muted' }, 'Доступ только для администратора. Пароли пользователей не отображаются.')),
+    h('h2', {}, 'Все зарегистрированные пользователи (' + (accountData.total ?? accounts.length) + ')'),
+    h('p', { class: 'muted' }, 'Показаны последние ' + accounts.length + ' аккаунтов. Email можно скопировать; пароли недоступны даже администратору.'));
+  for (const u of accounts) {
+    box.append(h('div', { class: 'card admin-user-card' },
+      h('div', { class: 'profile-heading' }, h('b', {}, (u.name || 'Без имени') + ' · #' + u.id),
+        h('span', { class: 'badge ' + (u.banned ? 'warn' : 'ok') }, u.banned ? 'Заблокирован' : 'Активен')),
+      h('p', {}, 'Email: ' + (u.email || 'не указан')),
+      h('p', { class: 'muted' }, 'Город: ' + (u.city || 'не указан') + ' · Регистрация: ' + (u.created_at ? new Date(u.created_at).toLocaleString() : 'неизвестно')),
+      h('p', { class: 'muted' }, 'Верификация: ' + (u.verified ? 'подтверждена' : 'не пройдена') + ' · Профиль: ' + (u.profile_setup_completed ? 'заполнен' : 'не завершён'))));
+  }
+  box.append(h('h2', {}, 'Заявки на верификацию (' + list.length + ')'));
   if (!list.length) box.append(h('div', { class: 'card empty-state' }, h('div', { class: 'empty-icon' }, '✓'), h('h3', {}, 'Новых заявок нет'), h('p', { class: 'muted' }, 'Когда пользователь отправит селфи, заявка появится здесь.')));
   for (const v of list) {
     const img = h('img', { class: 'selfie', alt: 'Селфи для проверки' });
