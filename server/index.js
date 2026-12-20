@@ -268,13 +268,12 @@ function createApp() {
   const currentVerification = (userId) => db.one('SELECT * FROM verifications WHERE user_id=$1 ORDER BY id DESC LIMIT 1', [userId]);
 
   app.get('/api/me/verification', auth, async (req, res) => {
-    let v = await currentVerification(req.user.id);
-    let prevNote = '';
-    if (!v || v.status === 'rejected') {
-      prevNote = v?.note || '';
-      v = await db.one("INSERT INTO verifications (user_id, gesture) VALUES ($1,$2) RETURNING *", [req.user.id, GESTURES[crypto.randomInt(GESTURES.length)]]);
+    const v = await currentVerification(req.user.id);
+    if (!v) {
+      const created = await db.one("INSERT INTO verifications (user_id, gesture) VALUES ($1,$2) RETURNING *", [req.user.id, GESTURES[crypto.randomInt(GESTURES.length)]]);
+      return res.json({ verified: req.user.verified, status: created.status, gesture: created.gesture, note: '' });
     }
-    res.json({ verified: req.user.verified, status: v.status, gesture: v.gesture, note: prevNote || v.note || '' });
+    res.json({ verified: req.user.verified, status: v.status, gesture: v.gesture, note: v.note || '', reviewed_at: v.reviewed_at || null });
   });
 
   app.post('/api/me/verification/skip', auth, async (req, res) => {
@@ -397,9 +396,11 @@ function createApp() {
     const v = await db.one("UPDATE verifications SET status=$1, note=$2 WHERE id=$3 AND status='pending' RETURNING *",
       [approve ? 'approved' : 'rejected', clean(req.body?.note, 300), Number(req.params.id) || 0]);
     if (!v) return res.status(404).json({ error: 'Заявка не найдена' });
-    if (approve) await db.q('UPDATE users SET verified=TRUE WHERE id=$1', [v.user_id]);
-    if (v.selfie_file) { await storage.remove('selfies', v.selfie_file); await db.q('UPDATE verifications SET selfie_file=NULL WHERE id=$1', [v.id]); } // селфи после решения не храним
-    res.json({ ok: true });
+    if (approve) await db.q('UPDATE users SET verified=TRUE, verification_skipped=FALSE WHERE id=$1', [v.user_id]);
+    if (!approve) await db.q('UPDATE users SET verified=FALSE WHERE id=$1', [v.user_id]);
+    if (v.selfie_file) { await storage.remove('selfies', v.selfie_file); await db.q('UPDATE verifications SET selfie_file=NULL WHERE id=$1', [v.id]); }
+    pushTo(v.user_id, { type: 'verification', status: approve ? 'approved' : 'rejected', note: v.note || '' });
+    res.json({ ok: true, status: approve ? 'approved' : 'rejected' });
   });
   app.get('/api/admin/reports', auth, adminOnly, async (req, res) => {
     res.json(await db.all(`SELECT r.id, r.reason, r.created_at, r.reported_id, u.name reported_name, u.banned
