@@ -320,3 +320,12 @@ nav button.nav-item:active { transform: scale(.97); }
 .geo-permission-hint[hidden] { display: none; }
 @keyframes geo-hint-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes geo-hint-pulse { 0%, 100% { box-shadow: 0 8px 22px rgba(173,61,105,.12); } 50% { box-shadow: 0 8px 26px rgba(217,79,125,.28); } }
+
+
+/* First-login profile setup */
+.onboarding-card { max-width: 620px; margin: 8px auto 24px; padding: 24px; }
+.onboarding-mark { display:grid; place-items:center; width:54px; height:54px; margin-bottom:14px; border-radius:18px; color:#b83e68; background:#fce9f0; font-size:28px; }
+.onboarding-card > p { line-height:1.55; }
+.onboarding-location { margin-top:20px; padding:16px; border:1px solid #f1d8e2; border-radius:16px; background:#fff8fb; }
+.onboarding-location h3 { margin:0 0 7px; }
+.onboarding-location p { line-height:1.5; }
