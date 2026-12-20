@@ -309,15 +309,23 @@ function createApp() {
   // ----- лента, лайки -----
   app.get('/api/feed', auth, async (req, res) => {
     const me = req.user;
+    const minRaw = Number(req.query.minAge), maxRaw = Number(req.query.maxAge);
+    const minAge = Number.isInteger(minRaw) && minRaw >= 18 && minRaw <= 99 ? minRaw : null;
+    const maxAge = Number.isInteger(maxRaw) && maxRaw >= 18 && maxRaw <= 99 ? maxRaw : null;
+    const city = clean(req.query.city, 60);
+    if (minAge !== null && maxAge !== null && minAge > maxAge) return res.status(400).json({ error: 'Минимальный возраст не может быть больше максимального' });
     const rows = await db.all(`
       SELECT u.* FROM users u
       WHERE u.id <> $1 AND NOT u.banned AND u.role='user'
         AND ($2='any' OR u.gender=$2)
         AND (u.looking_for='any' OR u.looking_for=$3)
+        AND ($4::int IS NULL OR EXTRACT(YEAR FROM age(CURRENT_DATE, u.birthdate::date)) >= $4)
+        AND ($5::int IS NULL OR EXTRACT(YEAR FROM age(CURRENT_DATE, u.birthdate::date)) <= $5)
+        AND ($6='' OR u.city ILIKE '%' || $6 || '%')
         AND NOT EXISTS (SELECT 1 FROM swipes s WHERE s.from_id=$1 AND s.to_id=u.id)
         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1))
         AND EXISTS (SELECT 1 FROM photos p WHERE p.user_id=u.id)
-      ORDER BY RANDOM() LIMIT 20`, [me.id, me.looking_for, me.gender]);
+      ORDER BY RANDOM() LIMIT 20`, [me.id, me.looking_for, me.gender, minAge, maxAge, city]);
     res.json(await Promise.all(rows.map(publicUser)));
   });
 
@@ -348,10 +356,19 @@ function createApp() {
   app.get('/api/chats/:id/messages', auth, async (req, res) => {
     const other = Number(req.params.id);
     if (!Number.isInteger(other) || !(await isMatch(req.user.id, other))) return res.status(403).json({ error: 'Чат доступен только при взаимной симпатии' });
-    const rows = await db.all(`SELECT id, from_id, text, created_at FROM messages
+    const marked = await db.all('UPDATE messages SET read_at=now() WHERE from_id=$1 AND to_id=$2 AND read_at IS NULL RETURNING id', [other, req.user.id]);
+    if (marked.length) pushTo(other, { type: 'read', peer: req.user.id, through: Math.max(...marked.map(m => Number(m.id))) });
+    const read = await db.one('SELECT COALESCE(MAX(id),0)::int AS through FROM messages WHERE from_id=$1 AND to_id=$2 AND read_at IS NOT NULL', [req.user.id, other]);
+    const rows = await db.all(`SELECT id, from_id, to_id, text, created_at, read_at FROM messages
       WHERE id > $3 AND ((from_id=$1 AND to_id=$2) OR (from_id=$2 AND to_id=$1)) ORDER BY id LIMIT 200`,
       [req.user.id, other, Number(req.query.after) || 0]);
-    res.json(rows.map((m) => ({ ...m, mine: m.from_id === req.user.id })));
+    res.json({ messages: rows.map((m) => ({ ...m, mine: m.from_id === req.user.id })), readThrough: read.through });
+  });
+
+  app.get('/api/presence/:id', auth, async (req, res) => {
+    const other = Number(req.params.id);
+    if (!Number.isInteger(other) || !(await isMatch(req.user.id, other))) return res.status(403).json({ error: 'Нет доступа' });
+    res.json({ online: (sockets.get(other)?.size || 0) > 0 });
   });
 
   app.post('/api/chats/:id/messages', auth, msgLimiter, async (req, res) => {
