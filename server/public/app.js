@@ -45,6 +45,7 @@ function connectWS() {
     const ev = JSON.parse(e.data);
     if (ev.type === 'ready') wsRetry = 0;
     if (ev.type === 'match') toast('Взаимная симпатия с ' + ev.user.name + '! 💕');
+    if (ev.type === 'verification') toast(ev.status === 'approved' ? 'Верификация одобрена! ✓' : 'Верификация отклонена. Откройте вкладку «Проверка» для подробностей.');
     if (ev.type === 'message') { if (!(onChatEvent && onChatEvent(ev)) && !ev.message.mine) toast('Новое сообщение 💬'); }
   };
   sock.onclose = () => { ws = null; if (token) setTimeout(connectWS, Math.min(30000, 1000 * 2 ** wsRetry++)); };
@@ -172,40 +173,46 @@ async function verificationScreen() {
   if (me.verified) return h('div', { class: 'card verification-page' },
     h('div', { class: 'verification-icon success' }, '✓'),
     h('h2', {}, 'Профиль подтверждён'),
-    h('p', {}, 'Проверка пройдена. В вашей анкете отображается отметка о верификации.'),
+    h('p', {}, 'Модератор одобрил вашу заявку. В анкете отображается отметка о верификации.'),
     h('button', { class: 'btn sec', onclick: () => { tab = 'profile'; render(); } }, 'Вернуться в профиль'));
   if (me.verification_skipped) return h('div', { class: 'card verification-page' },
     h('h2', {}, 'Верификация профиля'),
     h('p', { class: 'muted' }, 'Вы пока пропустили проверку. Её можно пройти в любое время.'),
-    h('button', { class: 'btn', onclick: async () => { await api('POST', '/me/verification/restart', {}); me.verification_skipped = false; render(); } }, 'Продолжить верификацию'));
+    h('button', { class: 'btn', onclick: () => run(async () => { await api('POST', '/me/verification/restart', {}); me.verification_skipped = false; render(); }) }, 'Продолжить верификацию'));
   const ver = await api('GET', '/me/verification');
-  return h('div', { class: 'verification-page' },
-    h('div', { class: 'card' },
-      h('div', { class: 'verification-icon' }, '✓'),
-      h('h2', {}, 'Подтверждение профиля'),
-      h('p', { class: 'muted' }, 'Верификация помогает другим участникам убедиться, что фотографии принадлежат вам. Она добровольная и не заменяет подтверждение email.'),
-      h('ol', { class: 'steps' },
-        h('li', {}, h('b', {}, 'Добавьте фотографию в анкету'), h('span', {}, 'Для проверки в профиле должно быть хотя бы одно фото.')),
-        h('li', {}, h('b', {}, 'Посмотрите задание'), h('span', {}, 'Сделайте селфи с указанным жестом, чтобы модератор мог сравнить его с фото анкеты.')),
-        h('li', {}, h('b', {}, 'Отправьте селфи'), h('span', {}, 'Фото будет доступно только модератору и удаляется после принятия решения.')),
-        h('li', {}, h('b', {}, 'Дождитесь проверки'), h('span', {}, 'После одобрения в анкете появится отметка. Пользоваться сайтом можно и без неё.'))),
-      ver.status === 'pending'
-        ? h('div', { class: 'gesture' }, 'Заявка отправлена. Она ожидает проверки модератором.')
-        : h('div', {}, h('h3', {}, 'Ваше задание'), h('div', { class: 'gesture' }, ver.gesture),
-          ver.note && h('p', { class: 'err' }, 'Комментарий к прошлой заявке: ' + ver.note),
-          h('label', {}, 'Селфи для проверки'), h('input', { id: 'verification-selfie', type: 'file', accept: 'image/jpeg,image/png,image/webp', capture: 'user' })),
-      h('div', { class: 'err', id: 'verification-error' }),
-      ver.status !== 'pending' && h('button', { class: 'btn', onclick: () => run(async () => {
-        const file = document.getElementById('verification-selfie')?.files?.[0];
-        if (!file) throw new Error('Сначала сделайте или выберите селфи.');
-        if (!me.photos?.length) throw new Error('Сначала добавьте хотя бы одно фото в профиль.');
-        const fd = new FormData(); fd.append('selfie', file);
-        await api('POST', '/me/verification', fd, true);
-        toast('Селфи отправлено на проверку'); render();
-      }, document.getElementById('verification-error')) }, 'Отправить на проверку'),
-      ver.status === 'pending' && h('p', { class: 'muted' }, 'Мы покажем результат после проверки.'),
-      h('button', { class: 'btn sec', onclick: () => { tab = 'profile'; render(); } }, 'Назад в профиль')),
-    h('p', { class: 'muted verification-skip' }, 'Не хотите проходить проверку? Её можно пропустить — это не заблокирует обычное использование сервиса.'),
+  const statusText = ver.status === 'pending'
+    ? 'Заявка отправлена и ожидает проверки. Обычно результат появится здесь после решения модератора.'
+    : ver.status === 'rejected'
+      ? 'Модератор отклонил заявку. Ознакомьтесь с причиной ниже и при желании отправьте новую фотографию.'
+      : 'Сделайте селфи с указанным жестом и отправьте его модератору.';
+  const card = h('div', { class: 'card verification-page' },
+    h('div', { class: 'verification-icon' }, '✓'),
+    h('h2', {}, 'Подтверждение профиля'),
+    h('p', { class: 'muted' }, 'Верификация помогает другим участникам убедиться, что фотографии принадлежат вам. Она добровольная и не заменяет подтверждение email.'),
+    h('ol', { class: 'steps' },
+      h('li', {}, h('b', {}, 'Добавьте фотографию в анкету'), h('span', {}, 'Для проверки в профиле должно быть хотя бы одно фото.')),
+      h('li', {}, h('b', {}, 'Посмотрите задание'), h('span', {}, 'Сделайте селфи с указанным жестом, чтобы модератор мог сравнить его с фото анкеты.')),
+      h('li', {}, h('b', {}, 'Отправьте селфи'), h('span', {}, 'Селфи доступно только модератору и удаляется после принятия решения.')),
+      h('li', {}, h('b', {}, 'Получите результат'), h('span', {}, 'Результат проверки и комментарий появятся в этой вкладке.'))),
+    h('div', { class: 'gesture' }, statusText),
+    ver.status === 'rejected' && h('div', { class: 'notice-card card' }, h('b', {}, 'Причина отказа'), h('p', {}, ver.note || 'Модератор не оставил комментарий.')),
+    ver.status === 'awaiting' && h('div', {}, h('h3', {}, 'Ваше задание'), h('div', { class: 'gesture' }, ver.gesture),
+      h('label', {}, 'Селфи для проверки'), h('input', { id: 'verification-selfie', type: 'file', accept: 'image/jpeg,image/png,image/webp', capture: 'user' })),
+    h('div', { class: 'err', id: 'verification-error' }),
+    ver.status === 'awaiting' && h('button', { class: 'btn', onclick: () => run(async () => {
+      const file = document.getElementById('verification-selfie')?.files?.[0];
+      if (!file) throw new Error('Сначала сделайте или выберите селфи.');
+      if (!me.photos?.length) throw new Error('Сначала добавьте хотя бы одно фото в профиль.');
+      const fd = new FormData(); fd.append('selfie', file);
+      await api('POST', '/me/verification', fd, true);
+      toast('Селфи отправлено на проверку'); render();
+    }, document.getElementById('verification-error')) }, 'Отправить на проверку'),
+    ver.status === 'rejected' && h('button', { class: 'btn', onclick: () => run(async () => { await api('POST', '/me/verification/restart', {}); render(); }) }, 'Подать заявку повторно'),
+    ver.status === 'pending' && h('p', { class: 'muted' }, 'Ожидайте решения — мы покажем его здесь.'),
+    h('button', { class: 'btn sec', onclick: () => { tab = 'profile'; render(); } }, 'Назад в профиль'));
+  if (ver.status === 'pending') return card;
+  return h('div', {}, card,
+    h('p', { class: 'muted verification-skip' }, 'Верификация добровольная. Вы можете пользоваться сервисом и без неё.'),
     h('button', { class: 'btn sec', onclick: () => run(async () => { await api('POST', '/me/verification/skip', {}); me.verification_skipped = true; toast('Верификация пропущена'); render(); }) }, 'Пропустить верификацию'));
 }
 function verificationCard(ver) {
@@ -338,27 +345,42 @@ function chatScreen(u) {
 // ---------- админка ----------
 async function adminScreen() {
   const [list, reports] = await Promise.all([api('GET', '/admin/verifications'), api('GET', '/admin/reports')]);
-  const box = h('div', {}, h('h2', {}, 'Заявки на верификацию (' + list.length + ')'));
+  const box = h('div', {}, h('div', { class: 'section-heading' }, h('h2', {}, 'Панель модератора'), h('p', { class: 'muted' }, 'Заявки доступны только аккаунту администратора. После решения селфи удаляется.')),
+    h('h2', {}, 'Заявки на верификацию (' + list.length + ')'));
+  if (!list.length) box.append(h('div', { class: 'card empty-state' }, h('div', { class: 'empty-icon' }, '✓'), h('h3', {}, 'Новых заявок нет'), h('p', { class: 'muted' }, 'Когда пользователь отправит селфи, заявка появится здесь.')));
   for (const v of list) {
-    const img = h('img', { class: 'selfie', alt: 'селфи' });
+    const img = h('img', { class: 'selfie', alt: 'Селфи для проверки' });
     fetch(`/api/admin/verifications/${v.id}/selfie`, { headers: { Authorization: 'Bearer ' + token } })
-      .then((r) => r.blob()).then((b) => { img.src = URL.createObjectURL(b); });
-    const note = h('input', { placeholder: 'Причина отказа (если отклоняете)' });
-    const decide = (approve) => run(async () => { await api('POST', '/admin/verifications/' + v.id, { approve, note: note.value }); render(); });
-    box.append(h('div', { class: 'card' },
-      h('b', {}, `${v.name}, ${v.age}`), h('div', { class: 'gesture' }, 'Жест: ' + v.gesture),
-      h('div', { class: 'muted' }, 'Селфи:'), img,
-      h('div', { class: 'muted' }, 'Фото из анкеты:'), h('div', { class: 'photos' }, v.photos.map((p) => h('div', { class: 'ph' }, h('img', { src: p.url, alt: '' })))),
-      note, h('button', { class: 'btn', onclick: () => decide(true) }, 'Одобрить'), h('button', { class: 'btn red', onclick: () => decide(false) }, 'Отклонить')));
+      .then(async (r) => { if (!r.ok) throw new Error('Фото недоступно'); return r.blob(); })
+      .then((b) => { img.src = URL.createObjectURL(b); })
+      .catch(() => { img.alt = 'Не удалось загрузить селфи'; });
+    const note = h('textarea', { placeholder: 'Обязательно укажите причину, если отклоняете заявку', maxlength: 300, rows: 2 });
+    const actionsError = h('div', { class: 'err' });
+    const decide = (approve) => run(async () => {
+      if (!approve && !note.value.trim()) throw new Error('Укажите причину отказа, чтобы пользователь понимал, что исправить.');
+      await api('POST', '/admin/verifications/' + v.id, { approve, note: note.value.trim() });
+      toast(approve ? 'Заявка одобрена' : 'Заявка отклонена; пользователь увидит причину');
+      render();
+    }, actionsError);
+    box.append(h('div', { class: 'card moderation-card' },
+      h('div', { class: 'profile-heading' }, h('b', {}, `${v.name}, ${v.age}`), h('span', { class: 'badge warn' }, 'Ожидает')),
+      h('p', { class: 'muted' }, 'Заявка №' + v.id + (v.created_at ? ' · ' + new Date(v.created_at).toLocaleString() : '')),
+      h('div', { class: 'gesture' }, 'Задание: ' + v.gesture),
+      h('b', {}, 'Селфи пользователя'), img,
+      h('b', {}, 'Сравнение с фотографиями анкеты'),
+      h('div', { class: 'photos' }, v.photos.map((p) => h('div', { class: 'ph' }, h('img', { src: p.url, alt: 'Фото анкеты' })))),
+      h('label', {}, 'Комментарий модератора'), note, actionsError,
+      h('button', { class: 'btn', onclick: () => decide(true) }, 'Одобрить верификацию'),
+      h('button', { class: 'btn red', onclick: () => decide(false) }, 'Отклонить заявку')));
   }
-  box.append(h('h2', {}, 'Жалобы'));
+  box.append(h('h2', {}, 'Жалобы (' + reports.length + ')'));
+  if (!reports.length) box.append(h('p', { class: 'muted' }, 'Новых жалоб нет.'));
   for (const r of reports) {
     box.append(h('div', { class: 'card' }, h('b', {}, `${r.reported_name} (#${r.reported_id})`), r.banned ? h('span', { class: 'badge warn' }, 'забанен') : null, h('p', {}, r.reason),
       h('button', { class: 'btn ' + (r.banned ? 'sec' : 'red'), onclick: () => run(async () => { await api('POST', `/admin/users/${r.reported_id}/ban`, { ban: !r.banned }); render(); }) }, r.banned ? 'Разбанить' : 'Забанить')));
   }
   return box;
 }
-
 // ---------- каркас ----------
 async function render() {
   stopTimer();
