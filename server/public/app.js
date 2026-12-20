@@ -384,7 +384,13 @@ async function feedScreen() {
         h('button', { class: 'btn sec', onclick: () => { feedFilters = { minAge: '', maxAge: '', city: '' }; queue = []; render(); } }, 'Сбросить фильтры'),
         h('button', { class: 'btn sec', onclick: () => run(async () => { queue = []; await loadQueue(); show(); }) }, 'Обновить')));
     const main = h('img', { class: 'main', src: u.photos[0]?.url, alt: '' });
+    let swiping = false;
     const act = (like) => run(async () => {
+      if (swiping) return;
+      swiping = true;
+      const buttons = box.querySelectorAll('.actions button');
+      buttons.forEach(b => { b.disabled = true; });
+      try {
       const r = await api('POST', '/swipe', { userId: u.id, like });
       queue.shift();
       if (r.match) {
@@ -392,6 +398,10 @@ async function feedScreen() {
         if (r.user) { chatScreen(r.user); return; }
       }
       show();
+      } finally {
+        swiping = false;
+        buttons.forEach(b => { b.disabled = false; });
+      }
     });
     box.replaceChildren(
       h('div', { class: 'card feed-filter' }, h('details', {}, h('summary', {}, 'Фильтры анкет'),
@@ -404,7 +414,7 @@ async function feedScreen() {
           h('h3', {}, `${u.name}, ${u.age}`, u.verified ? h('span', { class: 'badge' }, '✓') : h('span', { class: 'badge warn' }, 'не проверен')),
           h('div', { class: 'muted' }, u.city || ''), h('p', {}, u.bio || ''),
           h('div', { class: 'muted' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); reportDialog(u, () => { queue.shift(); show(); }); } }, 'Пожаловаться / заблокировать')))),
-      h('div', { class: 'actions' }, h('button', { onclick: () => act(false), title: 'Пропустить' }, '✖️'), h('button', { onclick: () => act(true), title: 'Нравится' }, '❤️')));
+      h('div', { class: 'actions' }, h('button', { onclick: () => act(false), title: 'Пропустить', 'aria-label': 'Пропустить анкету' }, '✖️'), h('button', { onclick: () => act(true), title: 'Нравится', 'aria-label': 'Поставить лайк' }, '❤️')));
   };
   show();
   return box;
@@ -471,6 +481,7 @@ function chatScreen(u) {
     const bubble = h('div', { class: 'msg' + (m.mine ? ' me' : '') }, m.text);
     bubble.dataset.messageId = String(m.id);
     if (m.mine && Number(m.id) <= readThrough) bubble.append(h('small', { class: 'read-status' }, 'Прочитано'));
+    box.querySelector('.chat-empty')?.remove();
     box.append(bubble);
     box.scrollTop = box.scrollHeight;
   };
