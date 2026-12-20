@@ -239,8 +239,12 @@ async function feedScreen() {
     if (!u) return box.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Анкеты закончились'), h('p', { class: 'muted' }, 'Загляните позже.'), h('button', { class: 'btn sec', onclick: render }, 'Обновить')));
     const main = h('img', { class: 'main', src: u.photos[0]?.url, alt: '' });
     const act = (like) => run(async () => {
-      const r = await api('POST', '/swipe', { userId: u.id, like }); queue.shift();
-      if (r.match) toast('Взаимная симпатия с ' + u.name + '! 💕');
+      const r = await api('POST', '/swipe', { userId: u.id, like });
+      queue.shift();
+      if (r.match) {
+        toast('Взаимная симпатия с ' + u.name + '! 💕');
+        if (r.user) { chatScreen(r.user); return; }
+      }
       show();
     });
     box.replaceChildren(
