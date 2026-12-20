@@ -335,3 +335,7 @@ nav button.nav-item:active { transform: scale(.97); }
 .chat-preview { display:block; max-width: min(60vw, 360px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted, #777); font-size:13px; }
 .chat-unread { display:inline-flex; min-width:22px; height:22px; align-items:center; justify-content:center; border-radius:50%; background:#e94f86; color:white; font-size:12px; }
 .nearby-optin { margin-bottom:14px; }
+
+/* Keep swipe controls stable while a request is pending. */
+.actions button:disabled { opacity: .55; cursor: wait; transform: none; }
+nav button.nav-item .nav-label { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
