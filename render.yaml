@@ -1,12 +1,12 @@
-# Render Blueprint for «Сердце».
-# The app and PostgreSQL are initially deployed in Frankfurt.
-# The attached disk stores uploads until S3-compatible object storage is configured.
+# Render Blueprint for «Сердце» — free test deployment.
+# IMPORTANT: Free web services have ephemeral storage. Uploaded files may be lost.
+# The free PostgreSQL database expires after 30 days; this is for testing only.
 services:
   - type: web
     name: heart-web
     runtime: docker
     region: frankfurt
-    plan: starter
+    plan: free
     dockerfilePath: ./server/Dockerfile
     dockerContext: ./server
     healthCheckPath: /healthz
@@ -20,24 +20,18 @@ services:
           property: connectionString
       - key: JWT_SECRET
         generateValue: true
-      - key: DATA_DIR
-        value: /data
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
       - key: APP_ORIGINS
         sync: false
-    disk:
-      name: heart-uploads
-      mountPath: /data
-      sizeGB: 5
 
 databases:
   - name: heart-db
     databaseName: dating
     user: dating
     region: frankfurt
-    plan: basic-256mb
+    plan: free
     postgresMajorVersion: "16"
     ipAllowList: []
