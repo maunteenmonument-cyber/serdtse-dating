@@ -16,6 +16,28 @@ let token = localStorage.getItem('token');
 let me = null;
 let tab = 'feed';
 let timer = null;
+let geoWatchId = null;
+let geoLastSentAt = 0;
+let geoErrorShown = false;
+
+function startLocationTracking() {
+  if (!token || geoWatchId !== null || !navigator.geolocation) return;
+  geoWatchId = navigator.geolocation.watchPosition((position) => {
+    if (Date.now() - geoLastSentAt < 20000) return;
+    geoLastSentAt = Date.now();
+    api('POST', '/me/location', { lat: position.coords.latitude, lon: position.coords.longitude }).catch(() => {});
+  }, (error) => {
+    if (!geoErrorShown) {
+      geoErrorShown = true;
+      toast(error.code === 1 ? 'Разрешите геолокацию в настройках браузера, если хотите делиться местоположением.' : 'Не удалось получить геолокацию.');
+    }
+  }, { enableHighAccuracy: false, maximumAge: 30000, timeout: 15000 });
+}
+function stopLocationTracking() {
+  if (geoWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(geoWatchId);
+  geoWatchId = null;
+  geoLastSentAt = 0;
+}
 
 async function api(method, url, body, isForm) {
   const headers = {};
@@ -32,7 +54,7 @@ function toast(msg) {
   t.textContent = msg; t.classList.add('show');
   setTimeout(() => t.classList.remove('show'), 2500);
 }
-function logout() { localStorage.removeItem('token'); token = null; me = null; stopTimer(); closeWS(); render(); }
+function logout() { stopLocationTracking(); if (token) api('POST', '/me/location/consent', { enabled: false }).catch(() => {}); localStorage.removeItem('token'); token = null; me = null; stopTimer(); closeWS(); render(); }
 
 // ---------- WebSocket: сообщения и совпадения в реальном времени ----------
 let ws = null, wsRetry = 0, onChatEvent = null;
@@ -148,7 +170,28 @@ async function profileScreen() {
       h('label', {}, 'О себе'), bio, bioHint,
       h('label', {}, 'Кого ищете'), look,
       h('label', {}, 'Язык интерфейса'), locale,
-      emailCard, err,
+      emailCard,
+      h('div', { class: 'card location-consent' },
+        h('h3', {}, 'Передача геолокации'),
+        h('p', { class: 'muted' }, 'По вашему желанию сайт может получать ваше местоположение, пока вы находитесь на сайте. Точные координаты и время обновления будут доступны только администратору. История перемещений не сохраняется.'),
+        h('p', { class: 'muted' }, me.location_enabled ? 'Передача включена. Браузер также должен разрешить доступ к геолокации.' : 'Передача выключена. Без вашего согласия координаты не собираются.'),
+        h('button', { class: 'btn ' + (me.location_enabled ? 'red' : 'sec'), onclick: () => run(async () => {
+          if (me.location_enabled) {
+            stopLocationTracking();
+            await api('POST', '/me/location/consent', { enabled: false });
+            me = await api('GET', '/me');
+            toast('Передача геолокации отключена');
+          } else {
+            if (!navigator.geolocation) throw new Error('Этот браузер не поддерживает геолокацию');
+            await api('POST', '/me/location/consent', { enabled: true });
+            me = await api('GET', '/me');
+            geoErrorShown = false;
+            startLocationTracking();
+            toast('Разрешите доступ к местоположению в окне браузера');
+          }
+          render();
+        }) }, me.location_enabled ? 'Отключить геолокацию' : 'Разрешить передачу геолокации')),
+      err,
       h('button', { class: 'btn', onclick: () => run(async () => {
         await api('PUT', '/me', { name: name.value, city: city.value, bio: bio.value, looking_for: look.value, locale: locale.value });
         me = await api('GET', '/me');
@@ -393,7 +436,7 @@ function chatScreen(u) {
 }
 // ---------- админка ----------
 async function adminScreen() {
-  const [list, reports] = await Promise.all([api('GET', '/admin/verifications'), api('GET', '/admin/reports')]);
+  const [list, reports, locations] = await Promise.all([api('GET', '/admin/verifications'), api('GET', '/admin/reports'), api('GET', '/admin/locations')]);
   const box = h('div', {}, h('div', { class: 'section-heading' }, h('h2', {}, 'Панель модератора'), h('p', { class: 'muted' }, 'Заявки доступны только аккаунту администратора. После решения селфи удаляется.')),
     h('h2', {}, 'Заявки на верификацию (' + list.length + ')'));
   if (!list.length) box.append(h('div', { class: 'card empty-state' }, h('div', { class: 'empty-icon' }, '✓'), h('h3', {}, 'Новых заявок нет'), h('p', { class: 'muted' }, 'Когда пользователь отправит селфи, заявка появится здесь.')));
@@ -422,6 +465,17 @@ async function adminScreen() {
       h('button', { class: 'btn', onclick: () => decide(true) }, 'Одобрить верификацию'),
       h('button', { class: 'btn red', onclick: () => decide(false) }, 'Отклонить заявку')));
   }
+  box.append(h('h2', {}, 'Геолокация пользователей (' + locations.length + ')'),
+    h('p', { class: 'muted' }, 'Показываются только пользователи, которые сами включили передачу геолокации и обновляли её в последние 2 минуты. История маршрутов не ведётся.'),
+    locations.length ? null : h('div', { class: 'card empty-state' }, 'Сейчас нет активных пользователей с разрешённой геолокацией.'));
+  for (const loc of locations) {
+    const mapUrl = 'https://www.google.com/maps?q=' + encodeURIComponent(loc.location_lat + ',' + loc.location_lon);
+    box.append(h('div', { class: 'card location-admin-card' },
+      h('b', {}, loc.name + (loc.city ? ' · ' + loc.city : '')),
+      h('p', { class: 'muted' }, 'Обновлено: ' + new Date(loc.location_updated_at).toLocaleString()),
+      h('p', {}, Number(loc.location_lat).toFixed(5) + ', ' + Number(loc.location_lon).toFixed(5)),
+      h('a', { href: mapUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Открыть на карте')));
+  }
   box.append(h('h2', {}, 'Жалобы (' + reports.length + ')'));
   if (!reports.length) box.append(h('p', { class: 'muted' }, 'Новых жалоб нет.'));
   for (const r of reports) {
@@ -437,6 +491,8 @@ async function render() {
   if (!token) { $tabs.replaceChildren(); $app.replaceChildren(authScreen()); return; }
   try {
     if (!me) me = await api('GET', '/me');
+    if (me.role !== 'admin' && me.location_enabled) startLocationTracking();
+    else if (!me.location_enabled) stopLocationTracking();
     connectWS();
     const tabs = me.role === 'admin' ? [['admin', '🛡', 'Модерация']] : [['feed', '♥', 'Анкеты'], ['matches', '♡', 'Симпатии'], ['verification', '✓', 'Проверка'], ['profile', '●', 'Профиль']];
     if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
