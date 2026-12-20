@@ -285,6 +285,16 @@ function createApp() {
     res.json({ ok: true, user: await selfUser(u) });
   });
 
+  app.post('/api/me/verification/restart', auth, async (req, res) => {
+    if (req.user.verified) return res.status(400).json({ error: 'Профиль уже подтверждён' });
+    const previous = await currentVerification(req.user.id);
+    if (previous?.status === 'pending') return res.status(400).json({ error: 'Заявка уже ожидает проверки' });
+    const v = await db.one('INSERT INTO verifications (user_id, gesture) VALUES ($1,$2) RETURNING *',
+      [req.user.id, GESTURES[crypto.randomInt(GESTURES.length)]]);
+    await db.q('UPDATE users SET verification_skipped=FALSE WHERE id=$1', [req.user.id]);
+    res.json({ status: v.status, gesture: v.gesture });
+  });
+
   app.post('/api/me/verification', auth, single('selfie'), async (req, res) => {
     if (req.user.verified) return res.status(400).json({ error: 'Вы уже верифицированы' });
     const v = await currentVerification(req.user.id);
