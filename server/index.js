@@ -73,7 +73,7 @@ async function publicUser(u) {
   return { id: u.id, name: u.name, age: ageOf(u.birthdate), gender: u.gender, city: u.city, bio: u.bio, verified: u.verified, photos: await photosOf(u.id) };
 }
 async function selfUser(u) {
-  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, verification_skipped: !!u.verification_skipped, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en' };
+  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, verification_skipped: !!u.verification_skipped, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en', location_enabled: !!u.location_enabled };
 }
 async function isBlocked(a, b) {
   return !!(await db.one('SELECT 1 FROM blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [a, b]));
@@ -223,6 +223,26 @@ function createApp() {
 
   // ----- профиль -----
   app.get('/api/me', auth, async (req, res) => res.json(await selfUser(req.user)));
+
+  app.post('/api/me/location/consent', auth, async (req, res) => {
+    const enabled = req.body?.enabled === true;
+    if (enabled) {
+      await db.q('UPDATE users SET location_enabled=TRUE WHERE id=$1', [req.user.id]);
+    } else {
+      await db.q('UPDATE users SET location_enabled=FALSE, location_lat=NULL, location_lon=NULL, location_updated_at=NULL WHERE id=$1', [req.user.id]);
+    }
+    res.json({ ok: true, enabled });
+  });
+
+  app.post('/api/me/location', auth, async (req, res) => {
+    const lat = Number(req.body?.lat), lon = Number(req.body?.lon);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) return res.status(400).json({ error: 'Некорректные координаты' });
+    const result = await db.one(`UPDATE users SET location_lat=round($1::numeric,5)::double precision,
+      location_lon=round($2::numeric,5)::double precision, location_updated_at=now()
+      WHERE id=$3 AND location_enabled=TRUE RETURNING id`, [lat, lon, req.user.id]);
+    if (!result) return res.status(403).json({ error: 'Сначала включите передачу геолокации в профиле' });
+    res.json({ ok: true });
+  });
 
   app.put('/api/me', auth, async (req, res) => {
     const b = req.body || {};
@@ -398,6 +418,14 @@ function createApp() {
   });
 
   // ----- админка -----
+  app.get('/api/admin/locations', auth, adminOnly, async (req, res) => {
+    const rows = await db.all(`SELECT id, name, city, location_lat, location_lon, location_updated_at
+      FROM users WHERE role='user' AND location_enabled=TRUE AND location_lat IS NOT NULL
+      AND location_updated_at > now() - interval '2 minutes'
+      ORDER BY location_updated_at DESC LIMIT 200`);
+    res.json(rows);
+  });
+
   app.get('/api/admin/verifications', auth, adminOnly, async (req, res) => {
     const rows = await db.all(`SELECT v.id, v.gesture, v.created_at, u.id user_id, u.name, u.birthdate
       FROM verifications v JOIN users u ON u.id=v.user_id WHERE v.status='pending' ORDER BY v.id`);
