@@ -409,6 +409,21 @@ async function feedScreen() {
   show();
   return box;
 }
+async function nearbyScreen() {
+  const [list, profile] = await Promise.all([api('GET', '/nearby'), api('GET', '/me')]);
+  const box = h('div', { class: 'matches-page' },
+    h('div', { class: 'section-heading' }, h('h2', {}, 'Люди рядом'), h('p', { class: 'muted' }, 'Анкеты людей, которые отдельно разрешили показываться в поиске по городу или поблизости. Точные координаты никому не показываются.')),
+    h('div', { class: 'card nearby-optin' },
+      h('b', {}, 'Показывать мою анкету в разделе «Рядом»'),
+      h('p', { class: 'muted' }, 'Это отдельное согласие, не связанное с передачей координат администратору. Вы можете отключить его в любой момент.'),
+      h('button', { class: 'btn ' + (profile.nearby_visible ? 'red' : 'sec'), onclick: () => run(async () => { await api('POST', '/me/nearby/consent', { enabled: !profile.nearby_visible }); tab='nearby'; await render(); }) }, profile.nearby_visible ? 'Не показывать мою анкету' : 'Разрешить показывать мою анкету')),
+    !list.length && h('div', { class: 'card empty-state' }, h('h3', {}, 'Пока никого не найдено'), h('p', { class: 'muted' }, 'Здесь появятся люди, которые включили показ анкеты в разделе «Рядом» и находятся в вашем городе или поблизости.')),
+    h('div', { class: 'match-list' }, list.map((u) => h('div', { class: 'card match-card' },
+      h('img', { src: u.photos[0]?.url || '', alt: '', class: 'match-avatar' }),
+      h('div', { class: 'match-details' }, h('b', {}, u.name), h('div', { class: 'muted' }, [u.age, u.city, u.distance_label].filter(Boolean).join(' · '))),
+      h('button', { class: 'btn match-open', onclick: () => run(async () => { const r=await api('POST','/swipe',{userId:u.id,like:true}); toast(r.match ? 'Взаимная симпатия! Откройте чаты.' : 'Лайк отправлен'); if(r.match) tab='chats'; await render(); }) }, '❤️ Нравится')))));
+  return box;
+}
 function reportDialog(u, done) {
   const reason = prompt('Причина жалобы (оставьте пустым, чтобы только заблокировать):');
   if (reason === null) return;
@@ -429,6 +444,16 @@ async function matchesScreen() {
       h('img', { src: u.photos[0]?.url || '', alt: '', class: 'match-avatar' }),
       h('div', { class: 'match-details' }, h('b', {}, u.name), h('div', { class: 'muted' }, [u.age, u.city].filter(Boolean).join(' · '))),
       h('button', { class: 'btn match-open', onclick: () => chatScreen(u) }, 'Написать')))));
+}
+async function chatsScreen() {
+  const list = await api('GET', '/chats');
+  return h('div', { class: 'matches-page' },
+    h('div', { class: 'section-heading' }, h('h2', {}, 'Мои чаты'), h('p', { class: 'muted' }, 'Переписки с пользователями, с которыми у вас взаимная симпатия.')),
+    !list.length && h('div', { class: 'card empty-state' }, h('div', { class: 'empty-icon' }, '💬'), h('h3', {}, 'Пока нет переписок'), h('p', { class: 'muted' }, 'Чтобы начать общение, поставьте лайк анкете. Когда симпатия будет взаимной, чат появится здесь.')),
+    h('div', { class: 'match-list' }, list.map((u) => h('button', { class: 'card chat-list-item', onclick: () => chatScreen(u) },
+      h('img', { src: u.photos[0]?.url || '', alt: '', class: 'match-avatar' }),
+      h('span', { class: 'match-details' }, h('b', {}, u.name), h('span', { class: 'muted' }, [u.age, u.city].filter(Boolean).join(' · ')), h('span', { class: 'chat-preview' }, u.last_message || 'Начните переписку')),
+      u.unread_count > 0 ? h('span', { class: 'chat-unread' }, String(u.unread_count)) : null))));
 }
 function chatScreen(u) {
   stopTimer();
@@ -570,10 +595,10 @@ async function render() {
       $app.replaceChildren(await onboardingScreen());
       return;
     }
-    const tabs = me.role === 'admin' ? [['admin', '🛡', 'Модерация']] : [['feed', '♥', 'Анкеты'], ['matches', '♡', 'Симпатии'], ['verification', '✓', 'Проверка'], ['profile', '●', 'Профиль']];
+    const tabs = me.role === 'admin' ? [['admin', '🛡', 'Модерация']] : [['feed', '♥', 'Анкеты'], ['nearby', '⌖', 'Рядом'], ['matches', '♡', 'Симпатии'], ['chats', '▤', 'Чаты'], ['verification', '✓', 'Проверка'], ['profile', '●', 'Профиль']];
     if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
     $tabs.replaceChildren(...tabs.map(([k, symbol, label]) => h('button', { class: 'nav-item' + (tab === k ? ' on' : ''), onclick: () => { tab = k; render(); }, 'aria-label': label }, h('span', { class: 'nav-icon' }, symbol), h('span', { class: 'nav-label' }, label))));
-    const screens = { feed: feedScreen, matches: matchesScreen, verification: verificationScreen, profile: profileScreen, admin: adminScreen };
+    const screens = { feed: feedScreen, nearby: nearbyScreen, matches: matchesScreen, chats: chatsScreen, verification: verificationScreen, profile: profileScreen, admin: adminScreen };
     $app.replaceChildren(await screens[tab]());
   } catch (e) { if (token) $app.replaceChildren(h('div', { class: 'card err' }, e.message)); }
 }
