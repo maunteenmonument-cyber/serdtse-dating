@@ -19,14 +19,24 @@ let timer = null;
 let geoWatchId = null;
 let geoLastSentAt = 0;
 let geoErrorShown = false;
+let geoConsentReady = false;
+let geoPendingPosition = null;
+function sendGeoPosition(position) {
+  if (!geoConsentReady || Date.now() - geoLastSentAt < 20000) return;
+  geoLastSentAt = Date.now();
+  api('POST', '/me/location', { lat: position.coords.latitude, lon: position.coords.longitude }).catch(() => {});
+}
 
 function startLocationTracking() {
   if (!token || geoWatchId !== null || !navigator.geolocation) return;
   geoWatchId = navigator.geolocation.watchPosition((position) => {
-    if (Date.now() - geoLastSentAt < 20000) return;
-    geoLastSentAt = Date.now();
-    api('POST', '/me/location', { lat: position.coords.latitude, lon: position.coords.longitude }).catch(() => {});
+    const hint = document.getElementById('geo-permission-hint');
+    if (hint) { hint.textContent = '✓ Доступ к геолокации разрешён. Передача местоположения включена.'; hint.classList.add('success'); }
+    if (!geoConsentReady) { geoPendingPosition = position; return; }
+    sendGeoPosition(position);
   }, (error) => {
+    const hint = document.getElementById('geo-permission-hint');
+    if (hint) { hint.textContent = error.code === 1 ? 'Доступ не разрешён. Если передумали, измените разрешение геолокации в настройках сайта в браузере.' : 'Не удалось определить местоположение. Проверьте настройки устройства и попробуйте снова.'; hint.classList.add('error'); }
     if (!geoErrorShown) {
       geoErrorShown = true;
       toast(error.code === 1 ? 'Разрешите геолокацию в настройках браузера, если хотите делиться местоположением.' : 'Не удалось получить геолокацию.');
@@ -37,6 +47,8 @@ function stopLocationTracking() {
   if (geoWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(geoWatchId);
   geoWatchId = null;
   geoLastSentAt = 0;
+  geoConsentReady = false;
+  geoPendingPosition = null;
 }
 
 async function api(method, url, body, isForm) {
@@ -175,22 +187,37 @@ async function profileScreen() {
         h('h3', {}, 'Передача геолокации'),
         h('p', { class: 'muted' }, 'По вашему желанию сайт может получать ваше местоположение, пока вы находитесь на сайте. Точные координаты и время обновления будут доступны только администратору. История перемещений не сохраняется.'),
         h('p', { class: 'muted' }, me.location_enabled ? 'Передача включена. Браузер также должен разрешить доступ к геолокации.' : 'Передача выключена. Без вашего согласия координаты не собираются.'),
-        h('button', { class: 'btn ' + (me.location_enabled ? 'red' : 'sec'), onclick: () => run(async () => {
+        h('div', { id: 'geo-permission-hint', class: 'geo-permission-hint', hidden: true }, 'Сейчас появится запрос браузера. Нажмите «Разрешить», чтобы делиться геолокацией.'), 
+        h('button', { class: 'btn ' + (me.location_enabled ? 'red' : 'sec'), onclick: () => {
           if (me.location_enabled) {
-            stopLocationTracking();
-            await api('POST', '/me/location/consent', { enabled: false });
-            me = await api('GET', '/me');
-            toast('Передача геолокации отключена');
-          } else {
-            if (!navigator.geolocation) throw new Error('Этот браузер не поддерживает геолокацию');
-            await api('POST', '/me/location/consent', { enabled: true });
-            me = await api('GET', '/me');
-            geoErrorShown = false;
-            startLocationTracking();
-            toast('Разрешите доступ к местоположению в окне браузера');
+            run(async () => {
+              stopLocationTracking();
+              await api('POST', '/me/location/consent', { enabled: false });
+              me = await api('GET', '/me');
+              toast('Передача геолокации отключена');
+              render();
+            });
+            return;
           }
-          render();
-        }) }, me.location_enabled ? 'Отключить геолокацию' : 'Разрешить передачу геолокации')),
+          if (!navigator.geolocation) { toast('Этот браузер не поддерживает геолокацию'); return; }
+          const hint = document.getElementById('geo-permission-hint');
+          hint.hidden = false;
+          hint.classList.remove('success', 'error');
+          hint.textContent = 'Сейчас появится запрос браузера. Нажмите «Разрешить», чтобы делиться геолокацией.';
+          geoErrorShown = false;
+          geoConsentReady = false;
+          // Вызов выполняется прямо в обработчике нажатия, чтобы браузер показал свой системный запрос.
+          startLocationTracking();
+          api('POST', '/me/location/consent', { enabled: true }).then(async () => {
+            geoConsentReady = true;
+            if (geoPendingPosition) { sendGeoPosition(geoPendingPosition); geoPendingPosition = null; }
+            me = await api('GET', '/me');
+          }).catch((e) => {
+            hint.textContent = 'Не удалось включить передачу: ' + e.message;
+            hint.classList.add('error');
+            stopLocationTracking();
+          });
+        } }, me.location_enabled ? 'Отключить геолокацию' : 'Разрешить передачу геолокации')),
       err,
       h('button', { class: 'btn', onclick: () => run(async () => {
         await api('PUT', '/me', { name: name.value, city: city.value, bio: bio.value, looking_for: look.value, locale: locale.value });
@@ -491,7 +518,7 @@ async function render() {
   if (!token) { $tabs.replaceChildren(); $app.replaceChildren(authScreen()); return; }
   try {
     if (!me) me = await api('GET', '/me');
-    if (me.role !== 'admin' && me.location_enabled) startLocationTracking();
+    if (me.role !== 'admin' && me.location_enabled) { geoConsentReady = true; startLocationTracking(); }
     else if (!me.location_enabled) stopLocationTracking();
     connectWS();
     const tabs = me.role === 'admin' ? [['admin', '🛡', 'Модерация']] : [['feed', '♥', 'Анкеты'], ['matches', '♡', 'Симпатии'], ['verification', '✓', 'Проверка'], ['profile', '●', 'Профиль']];
