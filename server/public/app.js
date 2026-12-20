@@ -98,7 +98,7 @@ function authScreen() {
 // ---------- профиль ----------
 async function profileScreen() {
   me = await api('GET', '/me');
-  const ver = me.verified ? null : await api('GET', '/me/verification');
+  const ver = me.verified || me.verification_skipped ? null : await api('GET', '/me/verification');
   const err = h('div', { class: 'err' });
   const name = h('input', { value: me.name, maxlength: 40 });
   const city = h('input', { value: me.city || '', maxlength: 60 });
@@ -151,11 +151,12 @@ async function profileScreen() {
 
 function verificationCard(ver) {
   const err = h('div', { class: 'err' });
-  if (ver.status === 'pending') return h('div', { class: 'card' }, h('h3', {}, 'Верификация'), h('p', {}, 'Заявка на проверке у модератора. Обычно это занимает до 24 часов.'));
+  const skip = () => run(async () => { await api('POST', '/me/verification/skip', {}); me.verification_skipped = true; toast('Верификация пропущена'); render(); }, err);
+  if (ver.status === 'pending') return h('div', { class: 'card' }, h('h3', {}, 'Верификация (необязательно)'), h('p', {}, 'Заявка на проверке. Вы можете продолжать пользоваться приложением без ожидания.'), h('button', { class: 'btn sec', onclick: skip }, 'Продолжить без верификации'));
   const file = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', capture: 'user' });
   return h('div', { class: 'card' },
-    h('h3', {}, 'Пройдите верификацию'),
-    h('p', { class: 'muted' }, 'Чтобы смотреть анкеты и общаться, подтвердите, что на фото именно вы. Сделайте селфи с жестом:'),
+    h('h3', {}, 'Верификация (необязательно)'),
+    h('p', { class: 'muted' }, 'Верификация помогает другим участникам убедиться, что на фото именно вы. Её можно пройти сейчас или пропустить и пользоваться приложением без неё.'),
     h('div', { class: 'gesture' }, ver.gesture),
     ver.note && h('p', { class: 'err' }, 'Прошлая заявка отклонена: ' + ver.note),
     h('p', { class: 'muted' }, 'Селфи видит только модератор и удаляется сразу после проверки. В анкете должно быть минимум одно фото.'),
@@ -164,13 +165,14 @@ function verificationCard(ver) {
       if (!file.files[0]) throw new Error('Выберите селфи');
       const fd = new FormData(); fd.append('selfie', file.files[0]);
       await api('POST', '/me/verification', fd, true); toast('Отправлено на проверку'); render();
-    }, err) }, 'Отправить на проверку'));
+    }, err) }, 'Отправить на проверку'),
+    h('button', { class: 'btn sec', onclick: skip }, 'Пропустить верификацию'));
 }
 
 // ---------- лента ----------
 let queue = [];
 async function feedScreen() {
-  if (!me.verified) return h('div', { class: 'card' }, h('h2', {}, 'Нужна верификация'), h('p', {}, 'Пройдите верификацию во вкладке «Профиль», чтобы смотреть анкеты.'));
+
   if (!queue.length) queue = await api('GET', '/feed');
   const box = h('div');
   const show = () => {
@@ -186,7 +188,7 @@ async function feedScreen() {
       h('div', { class: 'profile' }, main,
         u.photos.length > 1 && h('div', { class: 'thumbs', style: 'padding-top:10px' }, u.photos.map((p) => h('img', { src: p.url, alt: '', onclick: () => { main.src = p.url; } }))),
         h('div', { class: 'info' },
-          h('h3', {}, `${u.name}, ${u.age}`, h('span', { class: 'badge' }, '✓')),
+          h('h3', {}, `${u.name}, ${u.age}`, u.verified ? h('span', { class: 'badge' }, '✓') : h('span', { class: 'badge warn' }, 'не проверен')),
           h('div', { class: 'muted' }, u.city || ''), h('p', {}, u.bio || ''),
           h('div', { class: 'muted' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); reportDialog(u, () => { queue.shift(); show(); }); } }, 'Пожаловаться / заблокировать')))),
       h('div', { class: 'actions' }, h('button', { onclick: () => act(false), title: 'Пропустить' }, '✖️'), h('button', { onclick: () => act(true), title: 'Нравится' }, '❤️')));
@@ -206,7 +208,7 @@ function reportDialog(u, done) {
 
 // ---------- совпадения и чат ----------
 async function matchesScreen() {
-  if (!me.verified) return h('div', { class: 'card' }, 'Нужна верификация.');
+
   const list = await api('GET', '/matches');
   return h('div', { class: 'card' }, h('h2', {}, 'Взаимные симпатии'),
     !list.length && h('p', { class: 'muted' }, 'Пока никого. Листайте ленту!'),
