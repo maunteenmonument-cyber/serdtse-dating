@@ -80,7 +80,7 @@ function authScreen() {
       h('button', { class: 'btn', onclick: () => run(async () => {
         const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, k === 'consent' ? el.checked : el.value]));
         const r = await api('POST', '/auth/' + mode, body);
-        token = r.token; localStorage.setItem('token', token); me = r.user; tab = 'profile';       }, err) }, mode === 'login' ? 'Войти' : 'Создать аккаунт'),
+        token = r.token; localStorage.setItem('token', token); me = r.user; tab = 'profile'; await render();       }, err) }, mode === 'login' ? 'Войти' : 'Создать аккаунт'),
       mode === 'login' && h('button', { class: 'btn sec', onclick: () => run(async () => {
         const email = f.email.value.trim();
         if (!email) { err.textContent = 'Сначала укажите email'; return; }
