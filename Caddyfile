@@ -1,0 +1,9 @@
+# Caddy сам получает и продлевает сертификат Let's Encrypt, перенаправляет http → https
+# и проксирует WebSocket. Домен должен указывать A-записью на IP вашего сервера.
+{$DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 8MB
+	}
+	reverse_proxy app:3000
+}
