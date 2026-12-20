@@ -177,7 +177,7 @@ async function verificationScreen() {
   if (me.verification_skipped) return h('div', { class: 'card verification-page' },
     h('h2', {}, 'Верификация профиля'),
     h('p', { class: 'muted' }, 'Вы пока пропустили проверку. Её можно пройти в любое время.'),
-    h('button', { class: 'btn', onclick: async () => { await api('POST', '/me/verification/skip', { restart: true }); me.verification_skipped = false; render(); } }, 'Продолжить верификацию'));
+    h('button', { class: 'btn', onclick: async () => { await api('POST', '/me/verification/restart', {}); me.verification_skipped = false; render(); } }, 'Продолжить верификацию'));
   const ver = await api('GET', '/me/verification');
   return h('div', { class: 'verification-page' },
     h('div', { class: 'card' },
