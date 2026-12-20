@@ -1,0 +1,9 @@
+{
+  "name": "Сердце — знакомства",
+  "short_name": "Сердце",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#e8467c",
+  "icons": []
+}

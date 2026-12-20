@@ -1,0 +1,294 @@
+'use strict';
+// Безопасная вёрстка: только textContent и атрибуты, без innerHTML с данными пользователей
+const h = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
+  return el;
+};
+const $app = document.getElementById('app'), $top = document.getElementById('top'), $tabs = document.getElementById('tabs');
+
+let token = localStorage.getItem('token');
+let me = null;
+let tab = 'feed';
+let timer = null;
+
+async function api(method, url, body, isForm) {
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (body && !isForm) headers['Content-Type'] = 'application/json';
+  const r = await fetch('/api' + url, { method, headers, body: body ? (isForm ? body : JSON.stringify(body)) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && token) { logout(); throw new Error('Войдите снова'); }
+  if (!r.ok) throw new Error(data.error || 'Ошибка');
+  return data;
+}
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+function logout() { localStorage.removeItem('token'); token = null; me = null; stopTimer(); closeWS(); render(); }
+
+// ---------- WebSocket: сообщения и совпадения в реальном времени ----------
+let ws = null, wsRetry = 0, onChatEvent = null;
+function connectWS() {
+  if (!token || ws) return;
+  const sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws = sock;
+  sock.onopen = () => sock.send(JSON.stringify({ type: 'auth', token }));
+  sock.onmessage = (e) => {
+    const ev = JSON.parse(e.data);
+    if (ev.type === 'ready') wsRetry = 0;
+    if (ev.type === 'match') toast('Взаимная симпатия с ' + ev.user.name + '! 💕');
+    if (ev.type === 'message') { if (!(onChatEvent && onChatEvent(ev)) && !ev.message.mine) toast('Новое сообщение 💬'); }
+  };
+  sock.onclose = () => { ws = null; if (token) setTimeout(connectWS, Math.min(30000, 1000 * 2 ** wsRetry++)); };
+}
+function closeWS() { const s = ws; ws = null; if (s) { s.onclose = null; s.close(); } }
+function stopTimer() { if (timer) clearInterval(timer); timer = null; onChatEvent = null; }
+const run = async (fn, errEl) => { try { await fn(); } catch (e) { if (errEl) errEl.textContent = e.message; else toast(e.message); } };
+
+// ---------- вход / регистрация ----------
+function authScreen() {
+  let mode = 'login';
+  const box = h('div');
+  const draw = () => {
+    const err = h('div', { class: 'err' });
+    const f = {};
+    const inp = (k, label, type = 'text', extra = {}) => (f[k] = h('input', { type, ...extra }), [h('label', {}, label), f[k]]);
+    const sel = (k, label, opts) => (f[k] = h('select', {}, opts.map(([v, t]) => h('option', { value: v }, t))), [h('label', {}, label), f[k]]);
+    box.replaceChildren(h('div', { class: 'card' },
+      h('h2', {}, mode === 'login' ? 'Вход' : 'Регистрация'),
+      inp('email', 'Email', 'email', { autocomplete: 'email' }),
+      inp('password', 'Пароль (от 8 символов)', 'password', { autocomplete: mode === 'login' ? 'current-password' : 'new-password' }),
+      mode === 'register' && [
+        inp('name', 'Имя'),
+        inp('birthdate', 'Дата рождения (18+)', 'date'),
+        sel('gender', 'Ваш пол', [['male', 'Мужчина'], ['female', 'Женщина'], ['other', 'Другое']]),
+        sel('looking_for', 'Кого ищете', [['female', 'Женщин'], ['male', 'Мужчин'], ['any', 'Всех']]),
+        (f.consent = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' }), null),
+        h('label', { style: 'display:flex;align-items:flex-start;font-size:13px;color:#444' }, f.consent,
+          h('span', {}, 'Мне исполнилось 18 лет. Я принимаю ', h('a', { href: '/terms.html', target: '_blank' }, 'пользовательское соглашение'),
+            ' и даю согласие на обработку персональных данных согласно ', h('a', { href: '/privacy.html', target: '_blank' }, 'политике конфиденциальности'), '.')),
+      ],
+      err,
+      h('button', { class: 'btn', onclick: () => run(async () => {
+        const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, k === 'consent' ? el.checked : el.value]));
+        const r = await api('POST', '/auth/' + mode, body);
+        token = r.token; localStorage.setItem('token', token); me = r.user; tab = 'profile';       }, err) }, mode === 'login' ? 'Войти' : 'Создать аккаунт'),
+      mode === 'login' && h('button', { class: 'btn sec', onclick: () => run(async () => {
+        const email = f.email.value.trim();
+        if (!email) { err.textContent = 'Сначала укажите email'; return; }
+        await api('POST', '/auth/forgot-password', { email });
+        err.textContent = 'Если аккаунт существует, письмо для восстановления отправлено.';
+      }, err) }, 'Забыли пароль?'),
+      h('button', { class: 'btn sec', onclick: () => { mode = mode === 'login' ? 'register' : 'login'; draw(); } },
+        mode === 'login' ? 'Нет аккаунта? Регистрация' : 'Уже есть аккаунт? Войти'),
+    ));
+  };
+  draw();
+  return box;
+}
+
+// ---------- профиль ----------
+async function profileScreen() {
+  me = await api('GET', '/me');
+  const ver = me.verified ? null : await api('GET', '/me/verification');
+  const err = h('div', { class: 'err' });
+  const name = h('input', { value: me.name, maxlength: 40 });
+  const city = h('input', { value: me.city || '', maxlength: 60 });
+  const bio = h('textarea', { maxlength: 1000 }, me.bio || '');
+  const locale = h('select', {}, [
+    ['en', '🇬🇧 English'], ['ru', '🇷🇺 Русский'], ['uk', '🇺🇦 Українська'],
+    ['de', '🇩🇪 Deutsch'], ['es', '🇪🇸 Español'], ['fr', '🇫🇷 Français']
+  ].map(([v, t]) => h('option', { value: v, selected: v === (me.locale || 'en') ? 'selected' : false }, t)));
+  const look = h('select', {}, [['female', 'Женщин'], ['male', 'Мужчин'], ['any', 'Всех']].map(([v, t]) => h('option', { value: v, selected: v === me.looking_for ? 'selected' : false }, t)));
+  const photoInput = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none', onchange: (e) => run(async () => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData(); fd.append('photo', file);
+    await api('POST', '/me/photos', fd, true); render();
+  }, err) });
+
+  const photos = h('div', { class: 'photos' },
+    me.photos.map((p) => h('div', { class: 'ph' }, h('img', { src: p.url, alt: '' }),
+      h('button', { title: 'Удалить', onclick: () => run(async () => { await api('DELETE', '/me/photos/' + p.id); render(); }) }, '×'))),
+    me.photos.length < 6 && h('div', { class: 'ph', style: 'display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:32px;color:#999', onclick: () => photoInput.click() }, '+'));
+
+  return h('div', {},
+    h('div', { class: 'card' },
+      h('h2', {}, me.name, me.verified ? h('span', { class: 'badge' }, '✓ верифицирован') : h('span', { class: 'badge warn' }, 'не верифицирован')),
+      h('label', {}, 'Фото (до 6)'), photos, photoInput,
+      h('label', {}, 'Имя'), name, h('label', {}, 'Город'), city,
+      h('label', {}, 'О себе'), bio, h('label', {}, 'Кого ищете'), look,
+      h('label', {}, 'Язык интерфейса'), locale,
+      !me.email_verified && h('div', { class: 'card' },
+        h('p', {}, 'Email ещё не подтверждён. Подтвердите адрес, чтобы открыть анкеты и чаты.'),
+        h('button', { class: 'btn sec', onclick: () => run(async () => {
+          await api('POST', '/auth/resend-verification', {});
+          toast('Если отправка настроена, письмо уже отправлено.');
+        }) }, 'Отправить письмо подтверждения')),
+      err,
+      h('button', { class: 'btn', onclick: () => run(async () => {
+        await api('PUT', '/me', { name: name.value, city: city.value, bio: bio.value, looking_for: look.value, locale: locale.value });
+        toast('Сохранено');
+      }, err) }, 'Сохранить анкету')),
+    ver && verificationCard(ver),
+    h('button', { class: 'btn sec', onclick: logout }, 'Выйти'),
+    h('p', { class: 'muted', style: 'text-align:center' }, h('a', { href: '/privacy.html', target: '_blank' }, 'Политика конфиденциальности'), ' · ', h('a', { href: '/terms.html', target: '_blank' }, 'Соглашение')),
+    h('button', { class: 'btn red', onclick: () => run(async () => {
+      if (!confirm('Удалить аккаунт навсегда? Анкета, фото, переписки и симпатии будут стёрты без возможности восстановления.')) return;
+      const password = prompt('Для подтверждения введите пароль:');
+      if (!password) return;
+      await api('DELETE', '/me', { password });
+      toast('Аккаунт удалён'); logout();
+    }) }, 'Удалить аккаунт'));
+}
+
+function verificationCard(ver) {
+  const err = h('div', { class: 'err' });
+  if (ver.status === 'pending') return h('div', { class: 'card' }, h('h3', {}, 'Верификация'), h('p', {}, 'Заявка на проверке у модератора. Обычно это занимает до 24 часов.'));
+  const file = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', capture: 'user' });
+  return h('div', { class: 'card' },
+    h('h3', {}, 'Пройдите верификацию'),
+    h('p', { class: 'muted' }, 'Чтобы смотреть анкеты и общаться, подтвердите, что на фото именно вы. Сделайте селфи с жестом:'),
+    h('div', { class: 'gesture' }, ver.gesture),
+    ver.note && h('p', { class: 'err' }, 'Прошлая заявка отклонена: ' + ver.note),
+    h('p', { class: 'muted' }, 'Селфи видит только модератор и удаляется сразу после проверки. В анкете должно быть минимум одно фото.'),
+    file, err,
+    h('button', { class: 'btn', onclick: () => run(async () => {
+      if (!file.files[0]) throw new Error('Выберите селфи');
+      const fd = new FormData(); fd.append('selfie', file.files[0]);
+      await api('POST', '/me/verification', fd, true); toast('Отправлено на проверку'); render();
+    }, err) }, 'Отправить на проверку'));
+}
+
+// ---------- лента ----------
+let queue = [];
+async function feedScreen() {
+  if (!me.verified) return h('div', { class: 'card' }, h('h2', {}, 'Нужна верификация'), h('p', {}, 'Пройдите верификацию во вкладке «Профиль», чтобы смотреть анкеты.'));
+  if (!queue.length) queue = await api('GET', '/feed');
+  const box = h('div');
+  const show = () => {
+    const u = queue[0];
+    if (!u) return box.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Анкеты закончились'), h('p', { class: 'muted' }, 'Загляните позже.'), h('button', { class: 'btn sec', onclick: render }, 'Обновить')));
+    const main = h('img', { class: 'main', src: u.photos[0]?.url, alt: '' });
+    const act = (like) => run(async () => {
+      const r = await api('POST', '/swipe', { userId: u.id, like }); queue.shift();
+      if (r.match) toast('Взаимная симпатия с ' + u.name + '! 💕');
+      show();
+    });
+    box.replaceChildren(
+      h('div', { class: 'profile' }, main,
+        u.photos.length > 1 && h('div', { class: 'thumbs', style: 'padding-top:10px' }, u.photos.map((p) => h('img', { src: p.url, alt: '', onclick: () => { main.src = p.url; } }))),
+        h('div', { class: 'info' },
+          h('h3', {}, `${u.name}, ${u.age}`, h('span', { class: 'badge' }, '✓')),
+          h('div', { class: 'muted' }, u.city || ''), h('p', {}, u.bio || ''),
+          h('div', { class: 'muted' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); reportDialog(u, () => { queue.shift(); show(); }); } }, 'Пожаловаться / заблокировать')))),
+      h('div', { class: 'actions' }, h('button', { onclick: () => act(false), title: 'Пропустить' }, '✖️'), h('button', { onclick: () => act(true), title: 'Нравится' }, '❤️')));
+  };
+  show();
+  return box;
+}
+function reportDialog(u, done) {
+  const reason = prompt('Причина жалобы (оставьте пустым, чтобы только заблокировать):');
+  if (reason === null) return;
+  run(async () => {
+    if (reason.trim()) await api('POST', '/report', { userId: u.id, reason });
+    await api('POST', '/block', { userId: u.id });
+    toast('Пользователь заблокирован'); done();
+  });
+}
+
+// ---------- совпадения и чат ----------
+async function matchesScreen() {
+  if (!me.verified) return h('div', { class: 'card' }, 'Нужна верификация.');
+  const list = await api('GET', '/matches');
+  return h('div', { class: 'card' }, h('h2', {}, 'Взаимные симпатии'),
+    !list.length && h('p', { class: 'muted' }, 'Пока никого. Листайте ленту!'),
+    list.map((u) => h('div', { class: 'row', onclick: () => chatScreen(u) },
+      h('img', { src: u.photos[0]?.url, alt: '' }), h('div', {}, h('b', {}, u.name), h('div', { class: 'muted' }, `${u.age}, ${u.city || ''}`)))));
+}
+function chatScreen(u) {
+  stopTimer();
+  let last = 0;
+  const box = h('div', { class: 'chat' });
+  const input = h('input', { placeholder: 'Сообщение…', maxlength: 2000 });
+  const add = (m) => { last = Math.max(last, m.id); box.append(h('div', { class: 'msg' + (m.mine ? ' me' : '') }, m.text)); box.scrollTop = box.scrollHeight; };
+  const poll = () => api('GET', `/chats/${u.id}/messages?after=${last}`).then((ms) => ms.forEach(add)).catch(() => {});
+  onChatEvent = (ev) => { if (ev.peer !== u.id) return false; if (ev.message.id > last) add(ev.message); return true; };
+  const send = () => run(async () => { const t = input.value.trim(); if (!t) return; input.value = ''; await api('POST', `/chats/${u.id}/messages`, { text: t }); poll(); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+  $app.replaceChildren(h('div', { class: 'card' },
+    h('div', { class: 'row', style: 'cursor:default' }, h('img', { src: u.photos[0]?.url, alt: '' }), h('b', {}, u.name)),
+    box, h('div', { class: 'sendrow' }, input, h('button', { class: 'btn', onclick: send }, '➤')),
+    h('button', { class: 'btn sec', onclick: () => { stopTimer(); render(); } }, '← Назад'),
+    h('p', { class: 'muted' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); reportDialog(u, () => { stopTimer(); render(); }); } }, 'Пожаловаться / заблокировать'))));
+  poll(); timer = setInterval(poll, 20000); // резерв на случай обрыва WebSocket
+}
+
+// ---------- админка ----------
+async function adminScreen() {
+  const [list, reports] = await Promise.all([api('GET', '/admin/verifications'), api('GET', '/admin/reports')]);
+  const box = h('div', {}, h('h2', {}, 'Заявки на верификацию (' + list.length + ')'));
+  for (const v of list) {
+    const img = h('img', { class: 'selfie', alt: 'селфи' });
+    fetch(`/api/admin/verifications/${v.id}/selfie`, { headers: { Authorization: 'Bearer ' + token } })
+      .then((r) => r.blob()).then((b) => { img.src = URL.createObjectURL(b); });
+    const note = h('input', { placeholder: 'Причина отказа (если отклоняете)' });
+    const decide = (approve) => run(async () => { await api('POST', '/admin/verifications/' + v.id, { approve, note: note.value }); render(); });
+    box.append(h('div', { class: 'card' },
+      h('b', {}, `${v.name}, ${v.age}`), h('div', { class: 'gesture' }, 'Жест: ' + v.gesture),
+      h('div', { class: 'muted' }, 'Селфи:'), img,
+      h('div', { class: 'muted' }, 'Фото из анкеты:'), h('div', { class: 'photos' }, v.photos.map((p) => h('div', { class: 'ph' }, h('img', { src: p.url, alt: '' })))),
+      note, h('button', { class: 'btn', onclick: () => decide(true) }, 'Одобрить'), h('button', { class: 'btn red', onclick: () => decide(false) }, 'Отклонить')));
+  }
+  box.append(h('h2', {}, 'Жалобы'));
+  for (const r of reports) {
+    box.append(h('div', { class: 'card' }, h('b', {}, `${r.reported_name} (#${r.reported_id})`), r.banned ? h('span', { class: 'badge warn' }, 'забанен') : null, h('p', {}, r.reason),
+      h('button', { class: 'btn ' + (r.banned ? 'sec' : 'red'), onclick: () => run(async () => { await api('POST', `/admin/users/${r.reported_id}/ban`, { ban: !r.banned }); render(); }) }, r.banned ? 'Разбанить' : 'Забанить')));
+  }
+  return box;
+}
+
+// ---------- каркас ----------
+async function render() {
+  stopTimer();
+  $top.replaceChildren(h('span', {}, '❤ Сердце'), token ? h('button', { onclick: logout }, 'Выйти') : null);
+  if (!token) { $tabs.replaceChildren(); $app.replaceChildren(authScreen()); return; }
+  try {
+    if (!me) me = await api('GET', '/me');
+    connectWS();
+    const tabs = me.role === 'admin' ? [['admin', '🛡 Модерация']] : [['feed', '🔥 Анкеты'], ['matches', '💬 Чаты'], ['profile', '👤 Профиль']];
+    if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
+    $tabs.replaceChildren(...tabs.map(([k, t]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, t)));
+    const screens = { feed: feedScreen, matches: matchesScreen, profile: profileScreen, admin: adminScreen };
+    $app.replaceChildren(await screens[tab]());
+  } catch (e) { if (token) $app.replaceChildren(h('div', { class: 'card err' }, e.message)); }
+}
+async function handleAuthLink() {
+  const params = new URLSearchParams(location.search);
+  const verifyToken = params.get('verify');
+  const resetToken = params.get('reset');
+  if (verifyToken) {
+    try {
+      await api('POST', '/auth/verify-email', { token: verifyToken });
+      history.replaceState({}, '', location.pathname);
+      toast('Email подтверждён. Теперь войдите заново.');
+    } catch (e) { toast(e.message); }
+  } else if (resetToken) {
+    const password = prompt('Введите новый пароль (не менее 10 символов):');
+    if (password) {
+      try {
+        await api('POST', '/auth/reset-password', { token: resetToken, password });
+        history.replaceState({}, '', location.pathname);
+        toast('Пароль изменён. Войдите с новым паролем.');
+      } catch (e) { toast(e.message); }
+    }
+  }
+}
+handleAuthLink().finally(() => render());

@@ -1,0 +1,21 @@
+{
+  "app": "Corazón",
+  "login": "Iniciar sesión",
+  "register": "Crear cuenta",
+  "email": "Correo electrónico",
+  "password": "Contraseña",
+  "name": "Nombre",
+  "birthdate": "Fecha de nacimiento (18+)",
+  "feed": "Descubrir",
+  "chats": "Chats",
+  "profile": "Perfil",
+  "likes": "Me gusta",
+  "send": "Enviar",
+  "message": "Mensaje…",
+  "logout": "Cerrar sesión",
+  "report": "Denunciar / bloquear",
+  "verified": "Verificado",
+  "email_verify": "Verificar correo",
+  "reset_password": "Restablecer contraseña",
+  "premium": "Premium"
+}

@@ -1,0 +1,21 @@
+{
+  "app": "Herz",
+  "login": "Anmelden",
+  "register": "Konto erstellen",
+  "email": "E-Mail",
+  "password": "Passwort",
+  "name": "Name",
+  "birthdate": "Geburtsdatum (18+)",
+  "feed": "Entdecken",
+  "chats": "Chats",
+  "profile": "Profil",
+  "likes": "Gefällt mir",
+  "send": "Senden",
+  "message": "Nachricht…",
+  "logout": "Abmelden",
+  "report": "Melden / blockieren",
+  "verified": "Verifiziert",
+  "email_verify": "E-Mail bestätigen",
+  "reset_password": "Passwort zurücksetzen",
+  "premium": "Premium"
+}

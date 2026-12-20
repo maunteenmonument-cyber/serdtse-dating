@@ -1,0 +1,21 @@
+{
+  "app": "Heart",
+  "login": "Sign in",
+  "register": "Create account",
+  "email": "Email",
+  "password": "Password",
+  "name": "Name",
+  "birthdate": "Date of birth (18+)",
+  "feed": "Discover",
+  "chats": "Chats",
+  "profile": "Profile",
+  "likes": "Likes",
+  "send": "Send",
+  "message": "Message…",
+  "logout": "Log out",
+  "report": "Report / block",
+  "verified": "Verified",
+  "email_verify": "Verify your email",
+  "reset_password": "Reset password",
+  "premium": "Premium"
+}

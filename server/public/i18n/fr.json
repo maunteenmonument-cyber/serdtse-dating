@@ -1,0 +1,21 @@
+{
+  "app": "Cœur",
+  "login": "Se connecter",
+  "register": "Créer un compte",
+  "email": "E-mail",
+  "password": "Mot de passe",
+  "name": "Nom",
+  "birthdate": "Date de naissance (18+)",
+  "feed": "Découvrir",
+  "chats": "Discussions",
+  "profile": "Profil",
+  "likes": "J’aime",
+  "send": "Envoyer",
+  "message": "Message…",
+  "logout": "Déconnexion",
+  "report": "Signaler / bloquer",
+  "verified": "Vérifié",
+  "email_verify": "Vérifier l’e-mail",
+  "reset_password": "Réinitialiser le mot de passe",
+  "premium": "Premium"
+}
