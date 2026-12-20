@@ -289,3 +289,12 @@ nav button.nav-item:active { transform: scale(.97); }
   .match-details { min-width: calc(100% - 70px); }
   .match-open { width: 100%; }
 }
+
+
+/* Feed filters and chat read receipts */
+.feed-filter { padding: 14px 16px; }
+.feed-filter details > summary { color: #a83e66; font-weight: 800; cursor: pointer; list-style: none; }
+.feed-filter details > summary::-webkit-details-marker { display: none; }
+.feed-filter details[open] > summary { margin-bottom: 10px; }
+.read-status { display: block; margin-top: 4px; font-size: 10px; text-align: right; opacity: .8; }
+.chat-header .muted { color: #8c7782; }
