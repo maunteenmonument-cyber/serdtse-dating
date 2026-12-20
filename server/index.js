@@ -64,7 +64,6 @@ async function auth(req, res, next) {
   } catch { res.status(401).json({ error: 'Требуется вход' }); }
 }
 const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Нет доступа' }));
-const verifiedOnly = (req, res, next) => (req.user.verified ? next() : res.status(403).json({ error: 'Сначала пройдите верификацию' }));
 
 async function photosOf(userId) {
   const rows = await db.all('SELECT id, file FROM photos WHERE user_id=$1 ORDER BY position, id', [userId]);
@@ -74,7 +73,7 @@ async function publicUser(u) {
   return { id: u.id, name: u.name, age: ageOf(u.birthdate), gender: u.gender, city: u.city, bio: u.bio, verified: u.verified, photos: await photosOf(u.id) };
 }
 async function selfUser(u) {
-  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en' };
+  return { ...(await publicUser(u)), email: u.email, email_verified: !!u.email_verified, verification_skipped: !!u.verification_skipped, looking_for: u.looking_for, birthdate: u.birthdate, role: u.role, locale: u.locale || 'en' };
 }
 async function isBlocked(a, b) {
   return !!(await db.one('SELECT 1 FROM blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [a, b]));
@@ -278,6 +277,14 @@ function createApp() {
     res.json({ verified: req.user.verified, status: v.status, gesture: v.gesture, note: prevNote || v.note || '' });
   });
 
+  app.post('/api/me/verification/skip', auth, async (req, res) => {
+    const v = await currentVerification(req.user.id);
+    if (v?.selfie_file) await storage.remove('selfies', v.selfie_file);
+    if (v) await db.q("UPDATE verifications SET status='skipped', selfie_file=NULL WHERE id=$1", [v.id]);
+    const u = await db.one('UPDATE users SET verification_skipped=TRUE WHERE id=$1 RETURNING *', [req.user.id]);
+    res.json({ ok: true, user: await selfUser(u) });
+  });
+
   app.post('/api/me/verification', auth, single('selfie'), async (req, res) => {
     if (req.user.verified) return res.status(400).json({ error: 'Вы уже верифицированы' });
     const v = await currentVerification(req.user.id);
@@ -291,11 +298,11 @@ function createApp() {
   });
 
   // ----- лента, лайки -----
-  app.get('/api/feed', auth, verifiedOnly, async (req, res) => {
+  app.get('/api/feed', auth, async (req, res) => {
     const me = req.user;
     const rows = await db.all(`
       SELECT u.* FROM users u
-      WHERE u.id <> $1 AND u.verified AND NOT u.banned AND u.role='user'
+      WHERE u.id <> $1 AND NOT u.banned AND u.role='user'
         AND ($2='any' OR u.gender=$2)
         AND (u.looking_for='any' OR u.looking_for=$3)
         AND NOT EXISTS (SELECT 1 FROM swipes s WHERE s.from_id=$1 AND s.to_id=u.id)
@@ -305,10 +312,10 @@ function createApp() {
     res.json(await Promise.all(rows.map(publicUser)));
   });
 
-  app.post('/api/swipe', auth, verifiedOnly, async (req, res) => {
+  app.post('/api/swipe', auth, async (req, res) => {
     const to = Number(req.body?.userId);
     const liked = !!req.body?.like;
-    const target = Number.isInteger(to) ? await db.one('SELECT * FROM users WHERE id=$1 AND verified AND NOT banned', [to]) : null;
+    const target = Number.isInteger(to) ? await db.one('SELECT * FROM users WHERE id=$1 AND NOT banned', [to]) : null;
     if (!target || to === req.user.id || (await isBlocked(req.user.id, to))) return res.status(404).json({ error: 'Пользователь не найден' });
     await db.q(`INSERT INTO swipes (from_id,to_id,liked) VALUES ($1,$2,$3)
       ON CONFLICT (from_id,to_id) DO UPDATE SET liked=EXCLUDED.liked, created_at=now()`, [req.user.id, to, liked]);
@@ -317,7 +324,7 @@ function createApp() {
     res.json({ match, user: match ? await publicUser(target) : undefined });
   });
 
-  app.get('/api/matches', auth, verifiedOnly, async (req, res) => {
+  app.get('/api/matches', auth, async (req, res) => {
     const rows = await db.all(`
       SELECT u.* FROM users u
       JOIN swipes a ON a.from_id=$1 AND a.to_id=u.id AND a.liked
@@ -329,7 +336,7 @@ function createApp() {
   });
 
   // ----- чат (только между взаимными симпатиями) -----
-  app.get('/api/chats/:id/messages', auth, verifiedOnly, async (req, res) => {
+  app.get('/api/chats/:id/messages', auth, async (req, res) => {
     const other = Number(req.params.id);
     if (!Number.isInteger(other) || !(await isMatch(req.user.id, other))) return res.status(403).json({ error: 'Чат доступен только при взаимной симпатии' });
     const rows = await db.all(`SELECT id, from_id, text, created_at FROM messages
@@ -338,7 +345,7 @@ function createApp() {
     res.json(rows.map((m) => ({ ...m, mine: m.from_id === req.user.id })));
   });
 
-  app.post('/api/chats/:id/messages', auth, verifiedOnly, msgLimiter, async (req, res) => {
+  app.post('/api/chats/:id/messages', auth, msgLimiter, async (req, res) => {
     const other = Number(req.params.id);
     const text = clean(req.body?.text, 2000);
     if (!text) return res.status(400).json({ error: 'Пустое сообщение' });
