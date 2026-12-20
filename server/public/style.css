@@ -303,3 +303,20 @@ nav button.nav-item:active { transform: scale(.97); }
 .location-consent { border: 1px solid rgba(168,62,102,.2); }
 .location-admin-card { display: grid; gap: 7px; }
 .location-admin-card a { color: #a83e66; font-weight: 700; }
+
+
+/* Browser geolocation prompt companion hint: visible next to the opt-in control. */
+.geo-permission-hint {
+  position: relative; z-index: 1; margin: 12px 0 2px; padding: 13px 15px 13px 42px;
+  border: 1px solid #e8b6c8; border-radius: 14px; color: #71314b;
+  background: linear-gradient(110deg, #fff0f5, #fff8fb);
+  box-shadow: 0 8px 22px rgba(173, 61, 105, .13);
+  font-size: 13px; font-weight: 750; line-height: 1.4;
+  animation: geo-hint-in .22s ease-out, geo-hint-pulse 1.8s ease-in-out infinite;
+}
+.geo-permission-hint::before { content: '⌖'; position: absolute; left: 15px; top: 50%; transform: translateY(-50%); font-size: 21px; }
+.geo-permission-hint.success { color: #246548; border-color: #b8dfc9; background: #effaf3; animation: geo-hint-in .22s ease-out; }
+.geo-permission-hint.error { color: #8d3345; border-color: #edc3cb; background: #fff2f3; animation: geo-hint-in .22s ease-out; }
+.geo-permission-hint[hidden] { display: none; }
+@keyframes geo-hint-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes geo-hint-pulse { 0%, 100% { box-shadow: 0 8px 22px rgba(173,61,105,.12); } 50% { box-shadow: 0 8px 26px rgba(217,79,125,.28); } }
