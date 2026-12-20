@@ -343,11 +343,11 @@ function createApp() {
     const me = await db.one('SELECT id, city, gender, looking_for, location_enabled, location_lat, location_lon, location_updated_at FROM users WHERE id=$1', [req.user.id]);
     const rows = await db.all(`
       SELECT u.*,
-        CASE WHEN $7::boolean AND u.location_lat IS NOT NULL AND u.location_updated_at > now() - interval '2 minutes'
+        CASE WHEN $5::boolean AND u.location_lat IS NOT NULL AND u.location_updated_at > now() - interval '2 minutes'
           THEN 6371 * acos(LEAST(1, GREATEST(-1,
-            sin(radians($8::double precision)) * sin(radians(u.location_lat)) +
-            cos(radians($8::double precision)) * cos(radians(u.location_lat)) *
-            cos(radians(u.location_lon) - radians($9::double precision))
+            sin(radians($6::double precision)) * sin(radians(u.location_lat)) +
+            cos(radians($6::double precision)) * cos(radians(u.location_lat)) *
+            cos(radians(u.location_lon) - radians($7::double precision))
           ))) ELSE NULL END AS distance_km
       FROM users u
       WHERE u.id <> $1 AND u.role='user' AND NOT u.banned AND u.nearby_visible=TRUE
@@ -355,16 +355,16 @@ function createApp() {
         AND (u.looking_for='any' OR u.looking_for=$3)
         AND EXISTS (SELECT 1 FROM photos p WHERE p.user_id=u.id)
         AND (lower(trim(u.city))=lower(trim($4)) OR
-          ($7::boolean AND u.location_lat IS NOT NULL AND u.location_updated_at > now() - interval '2 minutes'
+          ($5::boolean AND u.location_lat IS NOT NULL AND u.location_updated_at > now() - interval '2 minutes'
             AND 6371 * acos(LEAST(1, GREATEST(-1,
-              sin(radians($8::double precision)) * sin(radians(u.location_lat)) +
-              cos(radians($8::double precision)) * cos(radians(u.location_lat)) *
-              cos(radians(u.location_lon) - radians($9::double precision))
+              sin(radians($6::double precision)) * sin(radians(u.location_lat)) +
+              cos(radians($6::double precision)) * cos(radians(u.location_lat)) *
+              cos(radians(u.location_lon) - radians($7::double precision))
             ))) <= 50))
         AND NOT EXISTS (SELECT 1 FROM swipes s WHERE s.from_id=$1 AND s.to_id=u.id)
         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1))
       ORDER BY CASE WHEN lower(trim(u.city))=lower(trim($4)) THEN 0 ELSE 1 END, distance_km NULLS LAST
-      LIMIT 50`, [me.id, me.looking_for, me.gender, me.city || '', !!(me.location_enabled && me.location_lat != null && me.location_lon != null && me.location_updated_at && new Date(me.location_updated_at).getTime() > Date.now()-120000), me.location_lat, me.location_lon, !!(me.location_enabled && me.location_lat != null && me.location_lon != null && me.location_updated_at && new Date(me.location_updated_at).getTime() > Date.now()-120000), me.location_lat, me.location_lon]);
+      LIMIT 50`, [me.id, me.looking_for, me.gender, me.city || '', !!(me.location_enabled && me.location_lat != null && me.location_lon != null && me.location_updated_at && new Date(me.location_updated_at).getTime() > Date.now()-120000), me.location_lat, me.location_lon]);
     res.json(await Promise.all(rows.map(async (u) => {
       const pub = await publicUser(u);
       const km = Number(u.distance_km);
